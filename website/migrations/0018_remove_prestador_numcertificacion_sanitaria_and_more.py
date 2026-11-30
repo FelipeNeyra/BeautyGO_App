@@ -12,9 +12,20 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveField(
+        migrations.RenameField(
             model_name='prestador',
-            name='numCertificacion_sanitaria',
+            old_name='numCertificacion_sanitaria',
+            new_name='numero_certificacion_sanitaria',
+        ),
+        migrations.AlterField(
+            model_name='prestador',
+            name='numero_certificacion_sanitaria',
+            field=models.CharField(
+                blank=True,
+                db_column='id_certificacion_sanitaria',
+                max_length=45,
+                null=True,
+            ),
         ),
         migrations.AddField(
             model_name='prestador',

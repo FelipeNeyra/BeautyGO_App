@@ -61,6 +61,12 @@ class Prestador(models.Model):
     especialidad = models.CharField(max_length=45)
     servicios_ofrecidos = models.JSONField(default=list, blank=True)
     radio_cobertura = models.CharField(max_length=100)
+    numero_certificacion_sanitaria = models.CharField(
+        db_column='id_certificacion_sanitaria',
+        max_length=45,
+        null=True,
+        blank=True,
+    )
     estado_aprobacion = models.BooleanField(null=True, blank=True)
     nivel_acceso = models.CharField(
             max_length=10,
@@ -76,7 +82,9 @@ class Prestador(models.Model):
         )
 
     def __init__(self, *args, **kwargs):
-        kwargs.pop('numCertificacion_sanitaria', None)
+        if 'numCertificacion_sanitaria' in kwargs:
+            legacy_value = kwargs.pop('numCertificacion_sanitaria')
+            kwargs.setdefault('numero_certificacion_sanitaria', legacy_value)
         super().__init__(*args, **kwargs)
 
     def __str__(self):

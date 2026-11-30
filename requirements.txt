@@ -4,5 +4,5 @@ django-storages[s3]
 boto3
 django-dbbackup
 python-gnupg
-python-magic
+python-magic; platform_system!="Windows"
 python-magic-bin==0.4.14; platform_system=="Windows"

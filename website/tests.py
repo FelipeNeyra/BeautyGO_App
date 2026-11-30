@@ -71,6 +71,14 @@ class AdminDashboardTests(TestCase):
             usuario=self.provider_user,
         )
 
+    def test_legacy_certification_number_is_preserved(self):
+        self.provider.refresh_from_db()
+
+        self.assertEqual(
+            self.provider.numero_certificacion_sanitaria,
+            'CERT-123',
+        )
+
     def test_admin_can_filter_provider_requests_by_status(self):
         approved_user = User.objects.create_user(
             username='approved-request',
