@@ -45,7 +45,7 @@
     </header>
     <div class="provider-application-content">
       <p class="provider-application-note">Completa estos datos para que nuestro equipo pueda revisar tu perfil. Todos los campos son obligatorios.</p>
-      <form method="post" class="provider-application-form">
+      <form method="post" enctype="multipart/form-data" class="provider-application-form">
         {% csrf_token %}
         {% for error in prestador_form.non_field_errors %}
           <p class="provider-application-field field-error">{{ error }}</p>
@@ -66,9 +66,16 @@
         </div>
         {{ prestador_form.especialidad }}
           <div class="provider-application-field">
-            <label for="{{ prestador_form.numCertificacion_sanitaria.id_for_label }}">{{ prestador_form.numCertificacion_sanitaria.label }} *</label>
-            {{ prestador_form.numCertificacion_sanitaria }}
-            {% for error in prestador_form.numCertificacion_sanitaria.errors %}<span class="field-error">{{ error }}</span>{% endfor %}
+            <label for="{{ prestador_form.cedula_identificacion.id_for_label }}">{{ prestador_form.cedula_identificacion.label }} *</label>
+            {{ prestador_form.cedula_identificacion }}
+            <p class="provider-application-hint">{{ prestador_form.cedula_identificacion.help_text }}</p>
+            {% for error in prestador_form.cedula_identificacion.errors %}<span class="field-error">{{ error }}</span>{% endfor %}
+          </div>
+          <div class="provider-application-field">
+            <label for="{{ prestador_form.documentos_certificacion.id_for_label }}">{{ prestador_form.documentos_certificacion.label }} *</label>
+            {{ prestador_form.documentos_certificacion }}
+            <p class="provider-application-hint">{{ prestador_form.documentos_certificacion.help_text }}</p>
+            {% for error in prestador_form.documentos_certificacion.errors %}<span class="field-error">{{ error }}</span>{% endfor %}
           </div>
           <div class="provider-application-field">
             <label for="{{ prestador_form.radio_cobertura.id_for_label }}">{{ prestador_form.radio_cobertura.label }} *</label>

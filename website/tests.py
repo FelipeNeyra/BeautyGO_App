@@ -1,8 +1,13 @@
 from django.contrib.auth import get_user_model
+from django.core.files.storage import FileSystemStorage
+from django.core.files.uploadedfile import SimpleUploadedFile
+import base64
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from datetime import datetime, timedelta
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from .models import (
     Administrador,
@@ -18,6 +23,26 @@ from .models import (
 
 
 User = get_user_model()
+
+
+def provider_application_files():
+    cedula = SimpleUploadedFile(
+        'cedula.png',
+        base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+            '+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        ),
+        content_type='image/png',
+    )
+    certification = SimpleUploadedFile(
+        'certificacion.pdf',
+        b'%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF',
+        content_type='application/pdf',
+    )
+    return {
+        'cedula_identificacion': cedula,
+        'documentos_certificacion': certification,
+    }
 
 
 class AdminDashboardTests(TestCase):
@@ -741,6 +766,140 @@ class ProviderDashboardTests(TestCase):
         self.service.refresh_from_db()
         self.assertEqual(self.service.nombre, 'Corte actualizado')
 
+    def test_provider_can_upload_and_clear_a_service_image(self):
+        image_bytes = base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+            '+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        )
+        with TemporaryDirectory() as media_root:
+            storage = FileSystemStorage(
+                location=media_root,
+                base_url='/test-media/',
+            )
+            with patch.object(
+                Servicio._meta.get_field('imagen_ejemplo'),
+                'storage',
+                storage,
+            ):
+                response = self.client.post(reverse('vista_prestador'), {
+                    'action': 'guardar_servicio',
+                    'categoria': 'Peluquería',
+                    'nombre': 'Corte con imagen',
+                    'descripcion': 'Servicio para probar imagen propia.',
+                    'duracion': '60',
+                    'precio_base': '18000',
+                    'imagen_ejemplo': SimpleUploadedFile(
+                        'servicio.png',
+                        image_bytes,
+                        content_type='image/png',
+                    ),
+                })
+
+                self.assertEqual(response.status_code, 302)
+                service = Servicio.objects.get(nombre='Corte con imagen')
+                self.assertEqual(
+                    service.imagen_ejemplo.name,
+                    f'imagenes/corte-con-imagen/{service.pk}-servicio.png',
+                )
+                self.assertTrue(storage.exists(service.imagen_ejemplo.name))
+
+                home_response = self.client.get(reverse('home'))
+                self.assertEqual(home_response.status_code, 200)
+                self.assertEqual(
+                    next(
+                        item['image']
+                        for item in home_response.context['services']
+                        if item['id'] == service.pk
+                    ),
+                    f'/test-media/{service.imagen_ejemplo.name}',
+                )
+                detail_response = self.client.get(
+                    reverse('detalle_servicio', args=[service.pk])
+                )
+                self.assertContains(
+                    detail_response,
+                    f'/test-media/{service.imagen_ejemplo.name}',
+                )
+                provider_response = self.client.get(
+                    reverse('vista_prestador') + '?section=servicios'
+                )
+                self.assertEqual(
+                    provider_response.context['services'][0]['image'],
+                    f'/test-media/{service.imagen_ejemplo.name}',
+                )
+
+                old_image_name = service.imagen_ejemplo.name
+                response = self.client.post(reverse('vista_prestador'), {
+                    'action': 'guardar_servicio',
+                    'service_id': str(service.pk),
+                    'categoria': service.categoria,
+                    'nombre': service.nombre,
+                    'descripcion': service.descripcion,
+                    'duracion': str(service.duracion),
+                    'precio_base': str(service.precio_base),
+                    'imagen_ejemplo': SimpleUploadedFile(
+                        'replacement.png',
+                        image_bytes,
+                        content_type='image/png',
+                    ),
+                })
+                self.assertEqual(response.status_code, 302)
+                service.refresh_from_db()
+                self.assertTrue(service.imagen_ejemplo.name.endswith(
+                    '-replacement.png'
+                ))
+                self.assertFalse(storage.exists(old_image_name))
+
+                current_image_name = service.imagen_ejemplo.name
+                response = self.client.post(reverse('vista_prestador'), {
+                    'action': 'guardar_servicio',
+                    'service_id': str(service.pk),
+                    'categoria': service.categoria,
+                    'nombre': service.nombre,
+                    'descripcion': service.descripcion,
+                    'duracion': str(service.duracion),
+                    'precio_base': str(service.precio_base),
+                    'imagen_ejemplo-clear': 'on',
+                })
+
+                self.assertEqual(response.status_code, 302)
+                service.refresh_from_db()
+                self.assertFalse(service.imagen_ejemplo)
+                self.assertFalse(storage.exists(current_image_name))
+
+    def test_service_image_validation_rejects_wrong_extension_and_large_files(self):
+        form_data = {
+            'action': 'guardar_servicio',
+            'categoria': 'Peluquería',
+            'nombre': 'Servicio inválido',
+            'descripcion': 'Servicio para probar errores de imagen.',
+            'duracion': '60',
+            'precio_base': '18000',
+        }
+        response = self.client.post(reverse('vista_prestador'), {
+            **form_data,
+            'imagen_ejemplo': SimpleUploadedFile(
+                'servicio.gif',
+                b'GIF89a' + b'0' * 64,
+                content_type='image/gif',
+            ),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'La extensión del archivo no está admitida')
+        self.assertFalse(Servicio.objects.filter(nombre='Servicio inválido').exists())
+
+        response = self.client.post(reverse('vista_prestador'), {
+            **form_data,
+            'imagen_ejemplo': SimpleUploadedFile(
+                'servicio.png',
+                b'\x89PNG\r\n\x1a\n' + b'0' * (500 * 1024),
+                content_type='image/png',
+            ),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'La imagen supera el tamaño máximo permitido de 500 KB')
+        self.assertFalse(Servicio.objects.filter(nombre='Servicio inválido').exists())
+
     def test_provider_can_add_a_custom_detail_for_other_service_categories(self):
         response = self.client.post(reverse('vista_prestador'), {
             'action': 'guardar_servicio',
@@ -1040,7 +1199,7 @@ class ProviderDashboardTests(TestCase):
             'especialidad': 'Uñas',
             'numCertificacion_sanitaria': 'CERT-NEW',
             'radio_cobertura': 'Copiapó',
-        })
+        } | provider_application_files())
 
         self.assertEqual(response.status_code, 302)
         provider = Prestador.objects.get(usuario=new_user)
@@ -1067,7 +1226,7 @@ class ProviderDashboardTests(TestCase):
             'especialidad_personalizada': 'Maquillaje artístico',
             'numCertificacion_sanitaria': 'CERT-CUSTOM',
             'radio_cobertura': 'Copiapó',
-        })
+        } | provider_application_files())
 
         self.assertEqual(response.status_code, 302)
         provider = Prestador.objects.get(usuario=new_user)
@@ -1093,7 +1252,7 @@ class ProviderDashboardTests(TestCase):
             'especialidad_personalizada': '',
             'numCertificacion_sanitaria': 'CERT-MISSING',
             'radio_cobertura': 'Copiapó',
-        })
+        } | provider_application_files())
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Prestador.objects.filter(usuario=new_user).exists())
@@ -1119,7 +1278,7 @@ class ProviderDashboardTests(TestCase):
             'especialidad_personalizada': 'Maquillaje artístico',
             'numCertificacion_sanitaria': 'CERT-MULTIPLE',
             'radio_cobertura': 'Copiapó',
-        })
+        } | provider_application_files())
 
         self.assertEqual(response.status_code, 302)
         provider = Prestador.objects.get(usuario=new_user)

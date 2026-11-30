@@ -55,7 +55,7 @@
         <span class="provider-eyebrow">{% if editing_service %}Editar servicio{% else %}Nuevo servicio{% endif %}</span>
         <h2>{% if editing_service %}Actualiza tu servicio{% else %}Publicar en Beauty GO{% endif %}</h2>
         {% if prestador.estado_aprobacion %}
-          <form method="post" class="provider-service-form">
+          <form method="post" enctype="multipart/form-data" class="provider-service-form">
             {% csrf_token %}
             <input type="hidden" name="action" value="guardar_servicio">
             {% if editing_service %}<input type="hidden" name="service_id" value="{{ editing_service.pk }}">{% endif %}
@@ -91,6 +91,12 @@
                 <div class="provider-price-input"><span>$</span>{{ service_form.precio_base }}<small>CLP</small></div>
                 {% for error in service_form.precio_base.errors %}<small class="provider-field-error">{{ error }}</small>{% endfor %}
               </div>
+            </div>
+            <div class="provider-form-field">
+              <label for="{{ service_form.imagen_ejemplo.id_for_label }}">{{ service_form.imagen_ejemplo.label }}</label>
+              {{ service_form.imagen_ejemplo }}
+              <small>{{ service_form.imagen_ejemplo.help_text }}</small>
+              {% for error in service_form.imagen_ejemplo.errors %}<small class="provider-field-error">{{ error }}</small>{% endfor %}
             </div>
             <button class="provider-publish-button" type="submit">{% if editing_service %}Guardar cambios{% else %}Publicar servicio{% endif %}</button>
             {% if editing_service %}<a class="provider-cancel-edit" href="{% url 'vista_prestador' %}">Cancelar edición</a>{% endif %}

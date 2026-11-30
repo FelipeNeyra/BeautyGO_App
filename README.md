@@ -5,7 +5,7 @@ Proyecto Django de gestión de citas y servicios de RG Beauty. Este documento de
 ## Funciones Principales
 
 - Módulo de Autenticación y Roles: Permite el registro diferenciado e inicio de sesión seguro para Clientes, Proveedores y la Administradora, aplicando control de acceso basado en roles (RBAC).
-- Catálogo y Reserva de Servicios: Los clientes pueden explorar servicios de belleza, filtrar por especialidad o ubicación y agendar horas directamente según la disponibilidad del proveedor.
+- Catálogo y Reserva de Servicios: Los clientes pueden explorar servicios de belleza, filtrar por especialidad o ubicación y agendar horas directamente según la disponibilidad del proveedor. Cada prestador puede adjuntar opcionalmente una imagen JPG o PNG de hasta 500 KB por servicio; si no lo hace, se muestra una imagen genérica.
 - Panel de Gestión para Proveedores: Interfaz donde los prestadores de servicios pueden dar de alta sus especialidades, ajustar tarifas, gestionar horarios de atención y aceptar o rechazar reservas.
 - Panel de Administración: Control centralizado para supervisar el rendimiento de la plataforma, gestión de cuentas de proveedores y control de suscripciones bajo modelo SaaS.
 

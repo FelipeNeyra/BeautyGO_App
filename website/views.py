@@ -3,7 +3,7 @@ from functools import wraps
 from math import isfinite
 
 from django.shortcuts import redirect, render, get_object_or_404
-from django.http import Http404
+from django.http import FileResponse, Http404
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -21,6 +21,7 @@ from .forms import (
 from .models import (
     Administrador,
     Cliente,
+    DocumentoCertificacionSanitaria,
     Liquidacion,
     Pago,
     Prestador,
@@ -46,31 +47,23 @@ def _reservation_datetime(reservation_date, reservation_time):
 
 SERVICE_CATALOG = [
     {
-        'category': 'Faciales', 'name': 'Facial hidratación profunda',
-        'provider': 'Beauty Go Spa', 'duration': '60 min', 'price': '$32.000',
-        'time': 'Hoy, 12:30', 'distance': '0,5 km', 'rating': '4.8 (24)',
-        'badge': 'Más elegido',
+        'category': 'Faciales',
         'image': 'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?w=700&q=80',
     },
     {
-        'category': 'Peluquería', 'name': 'Corte y brushing',
-        'provider': 'Marena Studio', 'duration': '90 min', 'price': '$28.000',
-        'time': 'Hoy, 13:15', 'distance': '0,9 km', 'rating': '4.8 (16)',
-        'badge': 'Disponible ahora',
+        'category': 'Peluquería',
         'image': 'https://images.unsplash.com/photo-1562322140-8baeececf3df?w=700&q=80',
     },
     {
-        'category': 'Uñas', 'name': 'Manicure permanente',
-        'provider': 'Casa Lila', 'duration': '60 min', 'price': '$18.000',
-        'time': 'Hoy, 14:00', 'distance': '1,2 km', 'rating': '4.8 (12)',
-        'badge': '20% dto.',
+        'category': 'Uñas',
         'image': 'https://images.unsplash.com/photo-1610992015732-2449b76344bc?w=700&q=80',
     },
     {
-        'category': 'Cejas', 'name': 'Lifting de pestañas',
-        'provider': 'Blink Atelier', 'duration': '60 min', 'price': '$26.000',
-        'time': 'Hoy, 15:30', 'distance': '1 km', 'rating': '4.9 (18)',
-        'badge': 'Mejor evaluado',
+        'category': 'Cejas',
+        'image': 'https://images.unsplash.com/photo-1583001931096-959e9a1a6223?w=700&q=80',
+    },
+    {
+        'category': 'Pestañas',
         'image': 'https://images.unsplash.com/photo-1583001931096-959e9a1a6223?w=700&q=80',
     },
 ]
@@ -150,6 +143,12 @@ def _service_image(category, index=0):
     return SERVICE_CATALOG[index % len(SERVICE_CATALOG)]['image']
 
 
+def _service_display_image(service, category, index=0):
+    if service.imagen_ejemplo:
+        return service.imagen_ejemplo.url
+    return _service_image(category, index)
+
+
 def _filtered_services(request):
     query = request.GET.get('q', '').strip().lower()
     category = request.GET.get('categoria', '').strip().lower()
@@ -196,7 +195,8 @@ def _filtered_services(request):
             'rating': '5.0',
             'rating_value': 5.0,
             'badge': 'Disponible ahora',
-            'image': _service_image(
+            'image': _service_display_image(
+                service,
                 service.categoria_personalizada
                 or service.categoria
                 or service.prestador_idprestador.especialidad,
@@ -396,7 +396,8 @@ def detalle_servicio(request, pk):
     return render(request, 'website/detalle_servicio.html', {
         'service': service,
         'provider': provider,
-        'service_image': _service_image(
+        'service_image': _service_display_image(
+            service,
             service.categoria_personalizada or service.categoria,
         ),
     })
@@ -675,15 +676,26 @@ def vista_solicitud_prestadores(request):
         )
         return redirect('home')
     
-    prestador_form = RegistroPrestadorForm(request.POST or None)
+    prestador_form = RegistroPrestadorForm(
+        request.POST or None,
+        request.FILES or None,
+    )
 
     if request.method == 'POST':
         if prestador_form.is_valid():
             current_user = request.user
 
-            prestador = prestador_form.save(commit=False)
-            prestador.usuario = current_user
-            prestador.save()
+            with transaction.atomic():
+                prestador = prestador_form.save(commit=False)
+                prestador.usuario = current_user
+                prestador.save()
+                for document in request.FILES.getlist(
+                    'documentos_certificacion'
+                ):
+                    DocumentoCertificacionSanitaria.objects.create(
+                        prestador=prestador,
+                        archivo=document,
+                    )
             messages.success(
                 request,
                 'Tu solicitud fue enviada y está pendiente de revisión.',
@@ -783,7 +795,15 @@ def vista_prestador(request):
             )
             service_form = ServicioForm(
                 request.POST,
+                request.FILES,
                 instance=editing_service,
+            )
+            previous_image = (
+                editing_service.imagen_ejemplo
+                if editing_service else None
+            )
+            previous_image_name = (
+                previous_image.name if previous_image else ''
             )
             if service_form.is_valid():
                 with transaction.atomic():
@@ -796,8 +816,16 @@ def vista_prestador(request):
                         ) + 1
                     service.prestador_idprestador = prestador
                     service.save()
+                if (
+                    previous_image
+                    and previous_image_name
+                    and previous_image_name != service.imagen_ejemplo.name
+                ):
+                    previous_image.storage.delete(previous_image_name)
                 messages.success(request, 'El servicio fue guardado correctamente.')
                 return redirect('vista_prestador')
+            for error in service_form.errors.get('imagen_ejemplo', []):
+                messages.error(request, error)
             section = 'servicios'
         elif action == 'eliminar_servicio':
             service_id = request.POST.get('service_id', '')
@@ -942,7 +970,8 @@ def vista_prestador(request):
     services = [
         {
             'service': service,
-            'image': _service_image(
+            'image': _service_display_image(
+                service,
                 service.categoria_personalizada or service.categoria,
                 index,
             ),
@@ -1247,6 +1276,51 @@ def vista_administrador(request):
         ),
         'liquidation_querystring': liquidation_querystring,
     })
+
+
+@admin_required
+def descargar_documento_prestador(request, pk, tipo):
+    prestador = get_object_or_404(Prestador, pk=pk)
+    if prestador.estado_aprobacion not in {True, None}:
+        messages.error(
+            request,
+            'No puedes descargar documentos de una solicitud rechazada.',
+        )
+        return redirect(
+            f"{reverse_lazy('vista_administrador')}?section=solicitudes"
+            f"&estado_solicitud={'aprobadas' if prestador.estado_aprobacion else 'pendientes'}"
+            f"&prestador={pk}"
+        )
+
+    if tipo == 'cedula':
+        document = prestador.cedula_identificacion
+        filename = document.name.rsplit('/', 1)[-1]
+    elif tipo.startswith('certificacion-'):
+        try:
+            document_id = int(tipo.rsplit('-', 1)[-1])
+        except ValueError:
+            raise Http404
+        document_obj = get_object_or_404(
+            DocumentoCertificacionSanitaria,
+            pk=document_id,
+            prestador=prestador,
+        )
+        document = document_obj.archivo
+        filename = document.name.rsplit('/', 1)[-1]
+    else:
+        raise Http404
+
+    if not document:
+        raise Http404
+    try:
+        file_obj = document.storage.open(document.name, 'rb')
+    except (OSError, IOError):
+        raise Http404
+    return FileResponse(
+        file_obj,
+        as_attachment=True,
+        filename=filename,
+    )
 
 
 @admin_required

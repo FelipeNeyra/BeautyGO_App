@@ -2,8 +2,32 @@ from django import forms
 from .models import Cliente, Prestador, Servicio
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth import get_user_model
+import magic
 
 User = get_user_model()
+
+
+class MultipleFileInput(forms.ClearableFileInput):
+    allow_multiple_selected = True
+
+    def value_from_datadict(self, data, files, name):
+        if hasattr(files, 'getlist'):
+            return files.getlist(name)
+        return files.get(name)
+
+
+class MultipleFileField(forms.FileField):
+    def clean(self, data, initial=None):
+        if isinstance(data, (list, tuple)):
+            if not data:
+                if self.required:
+                    raise forms.ValidationError(
+                        'Adjunta al menos un documento.',
+                        code='required',
+                    )
+                return []
+            return data
+        return super().clean(data, initial)
 
 
 class CorreoAuthenticationForm(AuthenticationForm):
@@ -62,6 +86,9 @@ class RegistroClienteForm(forms.ModelForm):
 # Formulario de Registro de Prestador
 class RegistroPrestadorForm(forms.ModelForm):
     OTRO_SERVICIO = 'otro'
+    MAX_CERTIFICATION_DOCUMENTS = 5
+    CEDULA_EXTENSIONS = {'.jpg', '.jpeg', '.png'}
+    CERTIFICATION_EXTENSIONS = {'.pdf', '.docx'}
 
     servicios_ofrecidos = forms.MultipleChoiceField(
         choices=[
@@ -87,14 +114,24 @@ class RegistroPrestadorForm(forms.ModelForm):
         }),
     )
     especialidad = forms.CharField(widget=forms.HiddenInput, required=False)
+    cedula_identificacion = forms.FileField(
+        label='Cédula de identidad',
+        help_text='Adjunta una imagen JPG o PNG.',
+    )
+    documentos_certificacion = MultipleFileField(
+        label='Documentos de certificación sanitaria',
+        help_text='Puedes adjuntar hasta 5 archivos PDF o DOCX.',
+        widget=MultipleFileInput(attrs={'multiple': True}),
+        required=True,
+    )
 
     class Meta:
         model = Prestador
         fields = [
             'servicios_ofrecidos',
             'especialidad',
-            'numCertificacion_sanitaria',
             'radio_cobertura',
+            'cedula_identificacion',
         ]
 
     def __init__(self, *args, **kwargs):
@@ -130,18 +167,65 @@ class RegistroPrestadorForm(forms.ModelForm):
                 or [self.instance.especialidad]
             )
 
-        self.fields['numCertificacion_sanitaria'].label = (
-            'Certificación sanitaria'
-        )
-        self.fields['numCertificacion_sanitaria'].widget.attrs.update({
-            'class': 'provider-form-control',
-            'placeholder': 'Número de certificación',
-        })
         self.fields['radio_cobertura'].label = 'Comuna o sector'
         self.fields['radio_cobertura'].widget.attrs.update({
             'class': 'provider-form-control',
             'placeholder': 'Ej. Copiapó',
         })
+
+    def _validate_magic_extension(self, uploaded_file, allowed_extensions, allowed_mimes):
+        name = (uploaded_file.name or '').lower()
+        extension = '.' + name.rsplit('.', 1)[-1] if '.' in name else ''
+        if extension not in allowed_extensions:
+            raise forms.ValidationError(
+                'La extensión del archivo no está admitida.'
+            )
+
+        try:
+            uploaded_file.seek(0)
+            detected_mime = magic.Magic(mime=True).from_buffer(
+                uploaded_file.read(4096)
+            )
+            uploaded_file.seek(0)
+        except (magic.MagicException, OSError):
+            detected_mime = None
+
+        if detected_mime not in allowed_mimes:
+            raise forms.ValidationError(
+                'El contenido del archivo no corresponde con su extensión.'
+            )
+
+    def clean_cedula_identificacion(self):
+        cedula = self.cleaned_data.get('cedula_identificacion')
+        if cedula:
+            self._validate_magic_extension(
+                cedula,
+                self.CEDULA_EXTENSIONS,
+                {'image/jpeg', 'image/png'},
+            )
+        return cedula
+
+    def clean_documentos_certificacion(self):
+        documents = self.files.getlist('documentos_certificacion')
+        if not documents:
+            raise forms.ValidationError(
+                'Adjunta al menos un documento de certificación sanitaria.'
+            )
+        if len(documents) > self.MAX_CERTIFICATION_DOCUMENTS:
+            raise forms.ValidationError(
+                'Límite de documentos sobrepasado: puedes adjuntar hasta 5.'
+            )
+        for document in documents:
+            self._validate_magic_extension(
+                document,
+                self.CERTIFICATION_EXTENSIONS,
+                {
+                    'application/pdf',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'application/zip',
+                },
+            )
+        return documents
 
     def clean(self):
         cleaned_data = super().clean()
@@ -173,6 +257,7 @@ class RegistroPrestadorForm(forms.ModelForm):
 
 class ServicioForm(forms.ModelForm):
     OTRA_CATEGORIA = 'Otros'
+    MAX_IMAGE_SIZE = 500 * 1024
     DURACIONES = (
         (30, '30 min'),
         (45, '45 min'),
@@ -244,6 +329,18 @@ class ServicioForm(forms.ModelForm):
             'invalid': 'Ingresa un precio válido en pesos chilenos.',
         },
     )
+    imagen_ejemplo = forms.FileField(
+        required=False,
+        label='Imagen del servicio',
+        help_text=(
+            'Opcional. Si no adjuntas una imagen, se mostrará una imagen '
+            'genérica. Formatos JPG o PNG, máximo 500 KB.'
+        ),
+        widget=forms.ClearableFileInput(attrs={
+            'class': 'provider-form-control',
+            'accept': '.jpg,.jpeg,.png,image/jpeg,image/png',
+        }),
+    )
 
     class Meta:
         model = Servicio
@@ -254,7 +351,44 @@ class ServicioForm(forms.ModelForm):
             'descripcion',
             'duracion',
             'precio_base',
+            'imagen_ejemplo',
         ]
+
+    def clean_imagen_ejemplo(self):
+        uploaded_images = self.files.getlist('imagen_ejemplo')
+        if len(uploaded_images) > 1:
+            raise forms.ValidationError(
+                'Límite de documentos sobrepasado: solo puedes adjuntar una imagen.'
+            )
+
+        image = self.cleaned_data.get('imagen_ejemplo')
+        if not image:
+            return image
+        if image.size > self.MAX_IMAGE_SIZE:
+            raise forms.ValidationError(
+                'La imagen supera el tamaño máximo permitido de 500 KB.'
+            )
+
+        filename = (image.name or '').lower()
+        extension = '.' + filename.rsplit('.', 1)[-1] if '.' in filename else ''
+        if extension not in {'.jpg', '.jpeg', '.png'}:
+            raise forms.ValidationError(
+                'La extensión del archivo no está admitida. Usa JPG o PNG.'
+            )
+
+        try:
+            image.seek(0)
+            mime_type = magic.Magic(mime=True).from_buffer(image.read(4096))
+            image.seek(0)
+        except (magic.MagicException, OSError):
+            raise forms.ValidationError(
+                'No fue posible verificar el formato de la imagen.'
+            )
+        if mime_type not in {'image/jpeg', 'image/png'}:
+            raise forms.ValidationError(
+                'La extensión del archivo no está admitida. Usa JPG o PNG.'
+            )
+        return image
 
     def clean_categoria_personalizada(self):
         return self.cleaned_data['categoria_personalizada'].strip()

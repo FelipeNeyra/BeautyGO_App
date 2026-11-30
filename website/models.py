@@ -1,5 +1,28 @@
 from django.db import models
 from django.conf import settings
+from django.core.files.storage import storages
+from django.utils.text import slugify
+from django.contrib.auth.models import User
+
+def get_private_img_storage():
+    return storages["default"]
+
+def get_private_doc_storage():
+    return storages["private_docs"]
+
+
+def servicio_image_upload_to(instance, filename):
+    service_name = slugify(instance.nombre) or 'servicio'
+    return f'imagenes/{service_name}/{instance.pk}-{filename}'
+
+
+def prestador_identification_upload_to(instance, filename):
+    return f'documentos/{instance.get_usuario_email()}/{filename}'
+
+
+def sanitary_certificate_upload_to(instance, filename):
+    return f'documentos/{instance.get_prestador_email()}/{filename}'
+
 
 # ---------- ACTORES PRINCIPALES ----------
 class Cliente(models.Model):
@@ -37,10 +60,6 @@ class Prestador(models.Model):
     idprestador = models.AutoField(db_column='idPrestador', primary_key=True)
     especialidad = models.CharField(max_length=45)
     servicios_ofrecidos = models.JSONField(default=list, blank=True)
-    numCertificacion_sanitaria = models.CharField(
-        db_column='id_certificacion_sanitaria',
-        max_length=45,
-    )
     radio_cobertura = models.CharField(max_length=100)
     estado_aprobacion = models.BooleanField(null=True, blank=True)
     nivel_acceso = models.CharField(
@@ -56,13 +75,43 @@ class Prestador(models.Model):
             blank=True,
         )
 
+    def __init__(self, *args, **kwargs):
+        kwargs.pop('numCertificacion_sanitaria', None)
+        super().__init__(*args, **kwargs)
+
     def __str__(self):
         return f'Prestador {self.pk}'
+
+    def get_usuario_email(self):
+        return self.usuario.email
+
+    cedula_identificacion = models.FileField(
+        upload_to=prestador_identification_upload_to,
+        storage=get_private_doc_storage,
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         db_table = 'prestador'
 
+class DocumentoCertificacionSanitaria(models.Model):
+    prestador = models.ForeignKey(
+        Prestador,
+        on_delete=models.CASCADE,
+        related_name="documentoCertificacion",
+    )
 
+    def get_prestador_email(self):
+            prestador_object = Prestador.objects.get(idprestador=self.prestador.idprestador)
+            return prestador_object.usuario.email
+
+    archivo = models.FileField(
+        upload_to=sanitary_certificate_upload_to,
+        storage=get_private_doc_storage,
+    )
+    fecha_subida = models.DateTimeField(auto_now_add=True)
+    
 class SuscripcionPrestador(models.Model):
     PENDIENTE = 'pendiente'
     PAGADA = 'pagada'
@@ -174,6 +223,12 @@ class Servicio(models.Model):
         max_length=30,
         blank=True,
         default='',
+    )
+    imagen_ejemplo = models.FileField(
+        upload_to=servicio_image_upload_to,
+        storage=get_private_img_storage,
+        null=True,
+        blank=True,
     )
     prestador_idprestador = models.ForeignKey(
         Prestador,

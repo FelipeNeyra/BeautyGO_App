@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 import os
+import sys
 from botocore.config import Config
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -29,24 +30,81 @@ DEBUG = True
 
 ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,testserver').split(',')
 
-# CONNECTION VARIABLES TO BLACKBLAZE B2 SERVICE (Respaldos)
+# CONNECTION VARIABLES TO BLACKBLAZE B2 SERVICE 
+# - Aplicación de Respaldo
 B2_ACCESS_KEY_ID = os.environ.get('B2_ACCESS_KEY_ID')
 B2_SECRET_ACCESS_KEY = os.environ.get('B2_SECRET_ACCESS_KEY')
-B2_BUCKET_NAME = os.environ.get('B2_BUCKET_NAME', 'respaldos-bdd-beautygo')
-B2_REGION_NAME = os.environ.get('B2_REGION_NAME', 'eu-central-003') # Ej: us-west-004 o eu-central-003
+
+# - Aplicación de almacenamiento de archivos
+B2_MEDIA_ACCESS_KEY_ID = os.environ.get('B2_MEDIA_ACCESS_KEY_ID')
+B2_MEDIA_SECRET_ACCESS_KEY = os.environ.get('B2_MEDIA_SECRET_ACCESS_KEY')
+
+# - Bucket de Respaldo de BDD
+B2_BUCKET_NAME = os.environ.get('B2_BUCKET_NAME')
+
+# - Bucket de Documentos 
+B2_IMG_BUCKET_NAME = os.environ.get('B2_IMG_BUCKET_NAME')
+
+# - Bucket de Documentos 
+B2_DOCS_BUCKET_NAME = os.environ.get('B2_DOCS_BUCKET_NAME')
+
+# - Región y Endpoint
+B2_REGION_NAME = os.environ.get('B2_REGION_NAME', 'eu-central-003')
 B2_ENDPOINT_URL = f'https://s3.{B2_REGION_NAME}.backblazeb2.com'
 
 # Correo o fingerprint de la clave pública GPG usada por django-dbbackup.
 DBBACKUP_GPG_RECIPIENT = os.environ.get('DBBACKUP_GPG_RECIPIENT')
 
-# STORAGE DICT TO BLACKBLAZE BACKUP
+# STORAGE DICT CONNECTION TO BLACKBLAZE - BBD BACKUP'S AND FILES STORAGE 
 STORAGES = {
+    #1. Almacenamiento para modelos e imágenes (Imágenes públicas de la web)
     "default": {
-        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "access_key": B2_MEDIA_ACCESS_KEY_ID,
+            "secret_key": B2_MEDIA_SECRET_ACCESS_KEY,
+            "bucket_name": B2_IMG_BUCKET_NAME,
+            "region_name": B2_REGION_NAME,
+            "endpoint_url": B2_ENDPOINT_URL,
+            "default_acl": None,
+            "querystring_auth": True,  
+            "client_config": Config(
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+            ),
+        },
     },
+    # 2. Almacenamiento para Documentos (Word y PDF privados)
+    "private_docs": {
+        "BACKEND": (
+            "storages.backends.s3.S3Storage"
+            if B2_MEDIA_ACCESS_KEY_ID and B2_MEDIA_SECRET_ACCESS_KEY and 'test' not in sys.argv
+            else "django.core.files.storage.FileSystemStorage"
+        ),
+        "OPTIONS": (
+            {
+                "access_key": B2_MEDIA_ACCESS_KEY_ID,
+                "secret_key": B2_MEDIA_SECRET_ACCESS_KEY,
+                "bucket_name": B2_DOCS_BUCKET_NAME,
+                "region_name": B2_REGION_NAME,
+                "endpoint_url": B2_ENDPOINT_URL,
+                "default_acl": None,
+                "querystring_auth": True,
+                "querystring_expire": 3600,
+                "client_config": Config(
+                    request_checksum_calculation="when_required",
+                    response_checksum_validation="when_required",
+                ),
+            }
+            if B2_MEDIA_ACCESS_KEY_ID and B2_MEDIA_SECRET_ACCESS_KEY and 'test' not in sys.argv
+            else {"location": BASE_DIR / "media" / "documentos"}
+        ),
+    },
+    #3. Archivos estaticos locales (CSS y JavaScript)
     "staticfiles": {
         "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
     },
+    #4. Bucket de respaldo para Base de Datos (MySQL)
     "dbbackup": {
         "BACKEND": "storages.backends.s3.S3Storage",
         "OPTIONS": {
@@ -115,9 +173,9 @@ WSGI_APPLICATION = 'gestion_citas_rgbeauty.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.mysql',
-        'NAME': os.environ.get('DB_NAME', 'gestion_rgbeauty'),
+        'NAME': os.environ.get('DB_NAME'),
         'USER': os.environ.get('DB_USER', 'root'),
-        'PASSWORD': os.environ.get('DB_PASSWORD', '123456'),
+        'PASSWORD': os.environ.get('DB_PASSWORD'),
         'HOST': os.environ.get('DB_HOST', 'localhost'),
         'PORT': os.environ.get('DB_PORT', '3306'),
     }

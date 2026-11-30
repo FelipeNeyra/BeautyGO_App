@@ -1,5 +1,7 @@
 env/
+Recursos_Chat/
 /configuracion_entorno.py
+/establecer_variables.bat
 /destinatario-publico.asc
 /chat.json
 /chat1.json

@@ -102,7 +102,6 @@ class Command(BaseCommand):
                 usuario=user,
                 defaults={
                     'especialidad': specialty,
-                    'numCertificacion_sanitaria': certificate,
                     'radio_cobertura': coverage,
                     'estado_aprobacion': approved,
                     'nivel_acceso': 'prestador',

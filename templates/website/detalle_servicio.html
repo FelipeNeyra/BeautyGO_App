@@ -23,9 +23,10 @@
       </section>
 
       <div class="service-detail-actions">
-        <a class="cta-button" href="{% url 'home' %}#services">Volver a reservar</a>
         {% if user.is_authenticated and user.perfil_prestador == provider %}
-          <a class="provider-cancel-edit" href="{% url 'vista_prestador' %}?section=servicios&editar={{ service.pk }}">Editar servicio</a>
+          <a class="cta-button" href="{% url 'vista_prestador' %}?section=servicios&editar={{ service.pk }}">Editar servicio</a>
+        {% else %}
+          <a class="cta-button" href="{% url 'home' %}#services">Volver a reservar</a>
         {% endif %}
       </div>
     </div>

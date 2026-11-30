@@ -55,6 +55,11 @@ urlpatterns = [
 
      #Sección de Administración
     path('administración/', vistas.vista_administrador, name='vista_administrador'),
+    path(
+        'administración/<int:pk>/documentos/<str:tipo>/',
+        vistas.descargar_documento_prestador,
+        name='descargar_documento_prestador',
+    ),
     path('administración/<int:pk>/estado/', vistas.vista_aprobar_rechazar_solicitud, name='estado_solicitud'),
     path('administración/<int:pk>/suscripcion/', vistas.vista_actualizar_suscripcion, name='actualizar_suscripcion'),
 

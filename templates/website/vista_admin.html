@@ -140,7 +140,32 @@
           <div class="admin-provider-facts">
             <article><span>Servicios ofrecidos</span><strong>{{ selected_provider.servicios_ofrecidos|join:", "|default:selected_provider.especialidad }}</strong></article>
             <article><span>Correo</span><strong>{{ selected_provider.usuario.email|default:"No informado" }}</strong></article>
-            <article><span>Certificación sanitaria</span><strong>{{ selected_provider.numCertificacion_sanitaria }}</strong></article>
+            <article>
+              <span>Cédula de identidad</span>
+              {% if selected_provider.cedula_identificacion and selected_provider.estado_aprobacion is not False %}
+                <strong><a href="{% url 'descargar_documento_prestador' selected_provider.pk 'cedula' %}">Descargar</a></strong>
+              {% elif selected_provider.estado_aprobacion is False %}
+                <strong>No disponible para solicitudes rechazadas</strong>
+              {% else %}
+                <strong>No adjuntada</strong>
+              {% endif %}
+            </article>
+            <article>
+              <span>Documentos de certificación sanitaria</span>
+              {% if selected_provider.estado_aprobacion is not False %}
+                {% for documento in selected_provider.documentoCertificacion.all %}
+                  {% with numDocumento=documento.pk|stringformat:"s"%}
+                    {% with tipo='certificacion-'|add:numDocumento %}
+                      <strong><a href="{% url 'descargar_documento_prestador' selected_provider.pk tipo %}">Descargar Documento N°{{ forloop.counter }}</a></strong>
+                    {% endwith %}
+                  {% endwith %}
+                {% empty %}
+                  <strong>No adjuntados</strong>
+                {% endfor %}
+              {% else %}
+                <strong>No disponibles para solicitudes rechazadas</strong>
+              {% endif %}
+            </article>
             <article><span>Radio de cobertura</span><strong>{{ selected_provider.radio_cobertura }}</strong></article>
             <article><span>Cuenta creada</span><strong>{{ selected_provider.usuario.date_joined|date:"j \\d\\e F \\d\\e Y, H:i" }}</strong></article>
             <article><span>Usuario</span><strong>{{ selected_provider.usuario.username }}</strong></article>
@@ -236,6 +261,14 @@
           <div class="admin-liquidation-total">
             <span>Total neto a profesionales</span>
             <strong>{{ liquidation_total_net }}</strong>
+          </div>
+          <div class="admin-liquidation-total">
+            <span>Total en comisiones</span>
+            {% if liquidation_total_commision == None %}
+              <strong>$0</strong>
+            {% else %}
+              <strong>{{ liquidation_total_commision }}</strong>
+            {% endif %}
           </div>
         </header>
       </section>
