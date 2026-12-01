@@ -117,11 +117,19 @@ class RegistroPrestadorForm(forms.ModelForm):
     cedula_identificacion = forms.FileField(
         label='Cédula de identidad',
         help_text='Adjunta una imagen JPG o PNG.',
+        widget=forms.ClearableFileInput(attrs={
+            'class': 'provider-form-control',
+            'accept': '.jpg,.jpeg,.png,image/jpeg,image/png',
+        }),
     )
     documentos_certificacion = MultipleFileField(
         label='Documentos de certificación sanitaria',
         help_text='Puedes adjuntar hasta 5 archivos PDF o DOCX.',
-        widget=MultipleFileInput(attrs={'multiple': True}),
+        widget=MultipleFileInput(attrs={
+            'class': 'provider-form-control',
+            'multiple': True,
+            'accept': '.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        }),
         required=True,
     )
 

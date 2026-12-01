@@ -140,23 +140,41 @@
           <div class="admin-provider-facts">
             <article><span>Servicios ofrecidos</span><strong>{{ selected_provider.servicios_ofrecidos|join:", "|default:selected_provider.especialidad }}</strong></article>
             <article><span>Correo</span><strong>{{ selected_provider.usuario.email|default:"No informado" }}</strong></article>
-            <article>
+            <article class="admin-provider-document-fact">
               <span>Cédula de identidad</span>
               {% if selected_provider.cedula_identificacion and selected_provider.estado_aprobacion is not False %}
-                <strong><a href="{% url 'descargar_documento_prestador' selected_provider.pk 'cedula' %}">Descargar</a></strong>
+                <div class="admin-provider-document">
+                  <a class="admin-provider-document-download" href="{% url 'descargar_documento_prestador' selected_provider.pk 'cedula' %}">Descargar cédula</a>
+                  {% with cedula_name=selected_provider.cedula_identificacion.name|lower %}
+                    {% if cedula_name|slice:"-4:" == ".png" or cedula_name|slice:"-4:" == ".jpg" or cedula_name|slice:"-5:" == ".jpeg" %}
+                      <a href="{% url 'descargar_documento_prestador' selected_provider.pk 'cedula' %}?preview=1" target="_blank" rel="noopener noreferrer" aria-label="Abrir vista previa de la cédula en una pestaña nueva">
+                        <img class="admin-provider-image-preview" src="{% url 'descargar_documento_prestador' selected_provider.pk 'cedula' %}?preview=1" alt="Vista previa de la cédula de identidad" loading="lazy">
+                      </a>
+                    {% endif %}
+                  {% endwith %}
+                </div>
               {% elif selected_provider.estado_aprobacion is False %}
                 <strong>No disponible para solicitudes rechazadas</strong>
               {% else %}
                 <strong>No adjuntada</strong>
               {% endif %}
             </article>
-            <article>
+            <article class="admin-provider-document-fact">
               <span>Documentos de certificación sanitaria</span>
               {% if selected_provider.estado_aprobacion is not False %}
                 {% for documento in selected_provider.documentoCertificacion.all %}
                   {% with numDocumento=documento.pk|stringformat:"s"%}
                     {% with tipo='certificacion-'|add:numDocumento %}
-                      <strong><a href="{% url 'descargar_documento_prestador' selected_provider.pk tipo %}">Descargar Documento N°{{ forloop.counter }}</a></strong>
+                      <div class="admin-provider-document">
+                        <a class="admin-provider-document-download" href="{% url 'descargar_documento_prestador' selected_provider.pk tipo %}">Descargar Documento N°{{ forloop.counter }}</a>
+                        {% with document_name=documento.archivo.name|lower %}
+                          {% if document_name|slice:"-4:" == ".pdf" %}
+                            <iframe class="admin-provider-pdf-preview" src="{% url 'descargar_documento_prestador' selected_provider.pk tipo %}?preview=1" title="Vista previa del documento de certificación N°{{ forloop.counter }}" loading="lazy"></iframe>
+                          {% else %}
+                            <small class="admin-provider-document-note">La vista previa no está disponible para este formato.</small>
+                          {% endif %}
+                        {% endwith %}
+                      </div>
                     {% endwith %}
                   {% endwith %}
                 {% empty %}

@@ -1316,6 +1316,26 @@ def descargar_documento_prestador(request, pk, tipo):
         file_obj = document.storage.open(document.name, 'rb')
     except (OSError, IOError):
         raise Http404
+    if request.GET.get('preview') == '1':
+        extension = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+        content_type = {
+            'jpg': 'image/jpeg',
+            'jpeg': 'image/jpeg',
+            'png': 'image/png',
+            'pdf': 'application/pdf',
+        }.get(extension)
+        if content_type is None:
+            file_obj.close()
+            raise Http404
+        response = FileResponse(
+            file_obj,
+            as_attachment=False,
+            filename=filename,
+            content_type=content_type,
+        )
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['X-Frame-Options'] = 'SAMEORIGIN'
+        return response
     return FileResponse(
         file_obj,
         as_attachment=True,

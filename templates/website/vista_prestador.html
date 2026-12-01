@@ -95,6 +95,9 @@
             <div class="provider-form-field">
               <label for="{{ service_form.imagen_ejemplo.id_for_label }}">{{ service_form.imagen_ejemplo.label }}</label>
               {{ service_form.imagen_ejemplo }}
+              <div class="provider-image-preview" id="provider-image-preview" {% if not editing_service or not editing_service.imagen_ejemplo %}hidden{% endif %}>
+                <img id="provider-image-preview-img" src="{% if editing_service and editing_service.imagen_ejemplo %}{{ editing_service.imagen_ejemplo.url }}{% endif %}" alt="Vista previa de la imagen del servicio">
+              </div>
               <small>{{ service_form.imagen_ejemplo.help_text }}</small>
               {% for error in service_form.imagen_ejemplo.errors %}<small class="provider-field-error">{{ error }}</small>{% endfor %}
             </div>
@@ -412,6 +415,51 @@
         },
       );
     });
+
+    const imageInput = document.getElementById('{{ service_form.imagen_ejemplo.id_for_label }}');
+    const imagePreview = document.getElementById('provider-image-preview');
+    const imagePreviewImg = document.getElementById('provider-image-preview-img');
+    if (imageInput && imagePreview && imagePreviewImg) {
+      const clearImageInput = document.querySelector('input[name="imagen_ejemplo-clear"]');
+      let previewUrl = null;
+      const existingImageUrl = imagePreviewImg.getAttribute('src');
+      if (clearImageInput && clearImageInput.checked && !imageInput.files.length) {
+        imagePreview.hidden = true;
+      }
+
+      imageInput.addEventListener('change', () => {
+        const selectedImage = imageInput.files[0];
+        if (selectedImage && selectedImage.type.startsWith('image/')) {
+          if (previewUrl) URL.revokeObjectURL(previewUrl);
+          previewUrl = URL.createObjectURL(selectedImage);
+          imagePreviewImg.src = previewUrl;
+          imagePreview.hidden = false;
+          if (clearImageInput) clearImageInput.checked = false;
+        } else if (existingImageUrl && !(clearImageInput && clearImageInput.checked)) {
+          if (previewUrl) URL.revokeObjectURL(previewUrl);
+          previewUrl = null;
+          imagePreviewImg.src = existingImageUrl;
+          imagePreview.hidden = false;
+        } else {
+          imagePreview.hidden = true;
+        }
+      });
+
+      if (clearImageInput) {
+        clearImageInput.addEventListener('change', () => {
+          if (clearImageInput.checked && !imageInput.files.length) {
+            imagePreview.hidden = true;
+          } else if (!clearImageInput.checked && existingImageUrl) {
+            imagePreviewImg.src = existingImageUrl;
+            imagePreview.hidden = false;
+          }
+        });
+      }
+
+      window.addEventListener('beforeunload', () => {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+      });
+    }
 
     const categorySelect = document.getElementById('{{ service_form.categoria.id_for_label }}');
     const customCategoryField = document.getElementById('custom-service-category-field');

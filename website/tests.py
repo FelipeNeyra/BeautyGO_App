@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
 import base64
@@ -12,6 +13,7 @@ from unittest.mock import patch
 from .models import (
     Administrador,
     Cliente,
+    DocumentoCertificacionSanitaria,
     Liquidacion,
     Pago,
     Prestador,
@@ -226,6 +228,84 @@ class AdminDashboardTests(TestCase):
         self.provider.refresh_from_db()
         self.assertTrue(self.provider.estado_aprobacion)
         self.assertEqual(response.status_code, 302)
+
+    def test_admin_can_preview_provider_identity_and_pdf_certification(self):
+        uploaded_files = provider_application_files()
+        identity_bytes = uploaded_files['cedula_identificacion'].read()
+        certification_bytes = uploaded_files['documentos_certificacion'].read()
+        with TemporaryDirectory() as media_root:
+            storage = FileSystemStorage(
+                location=media_root,
+                base_url='/test-media/',
+            )
+            with patch.object(
+                Prestador._meta.get_field('cedula_identificacion'),
+                'storage',
+                storage,
+            ), patch.object(
+                DocumentoCertificacionSanitaria._meta.get_field('archivo'),
+                'storage',
+                storage,
+            ):
+                identity_name = storage.save(
+                    'cedula.png',
+                    ContentFile(identity_bytes),
+                )
+                certification_name = storage.save(
+                    'certificacion.pdf',
+                    ContentFile(certification_bytes),
+                )
+                self.provider.cedula_identificacion = identity_name
+                self.provider.save(update_fields=['cedula_identificacion'])
+                certification_document = DocumentoCertificacionSanitaria.objects.create(
+                    prestador=self.provider,
+                    archivo=certification_name,
+                )
+                self.client.force_login(self.admin_user)
+                dashboard = self.client.get(
+                    reverse('vista_administrador'),
+                    {
+                        'section': 'solicitudes',
+                        'prestador': self.provider.pk,
+                    },
+                )
+                self.assertContains(dashboard, 'admin-provider-image-preview')
+                self.assertContains(dashboard, 'admin-provider-pdf-preview')
+                self.assertTrue(
+                    storage.exists(self.provider.cedula_identificacion.name)
+                )
+
+                certification_preview = self.client.get(
+                    reverse(
+                        'descargar_documento_prestador',
+                        args=[
+                            self.provider.pk,
+                            f'certificacion-{certification_document.pk}',
+                        ],
+                    ),
+                    {'preview': '1'},
+                )
+                try:
+                    self.assertEqual(certification_preview.status_code, 200)
+                    self.assertEqual(
+                        certification_preview['Content-Type'],
+                        'application/pdf',
+                    )
+                    self.assertTrue(
+                        certification_preview['Content-Disposition'].startswith(
+                            'inline;'
+                        )
+                    )
+                    self.assertEqual(
+                        certification_preview['X-Frame-Options'],
+                        'SAMEORIGIN',
+                    )
+                    self.assertEqual(
+                        b''.join(certification_preview.streaming_content),
+                        certification_bytes,
+                    )
+                finally:
+                    certification_preview.close()
 
     def test_admin_can_register_and_revert_monthly_subscription_payment(self):
         self.client.force_login(self.admin_user)
