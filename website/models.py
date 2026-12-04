@@ -119,6 +119,9 @@ class DocumentoCertificacionSanitaria(models.Model):
         storage=get_private_doc_storage,
     )
     fecha_subida = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+            db_table = 'documentocertificacionsanitaria'
     
 class SuscripcionPrestador(models.Model):
     PENDIENTE = 'pendiente'
