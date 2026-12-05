@@ -54,6 +54,11 @@ B2_ENDPOINT_URL = f'https://s3.{B2_REGION_NAME}.backblazeb2.com'
 
 # Correo o fingerprint de la clave pública GPG usada por django-dbbackup.
 DBBACKUP_GPG_RECIPIENT = os.environ.get('DBBACKUP_GPG_RECIPIENT')
+# Permite cifrar aunque el llavero local no marque como confiable al destinatario.
+# Activar solo después de verificar la huella de la clave por un canal confiable.
+DBBACKUP_GPG_ALWAYS_TRUST = os.environ.get(
+    'DBBACKUP_GPG_ALWAYS_TRUST', 'false'
+).strip().lower() in {'1', 'true', 'yes', 'on'}
 
 # STORAGE DICT CONNECTION TO BLACKBLAZE - BBD BACKUP'S AND FILES STORAGE 
 STORAGES = {

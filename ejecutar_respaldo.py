@@ -75,6 +75,12 @@ def main():
         )
         return 2
 
+    if os.environ.get("DBBACKUP_GPG_ALWAYS_TRUST", "").strip().lower() in {"1", "true", "yes", "on"}:
+        print(
+            "GPG_ALWAYS_TRUST está activo: se omite la confianza local; verifica que la huella destinataria sea correcta.",
+            file=sys.stderr,
+        )
+
     if not MANAGE_PY.is_file():
         print(f"No se encuentra {MANAGE_PY}", file=sys.stderr)
         return 2

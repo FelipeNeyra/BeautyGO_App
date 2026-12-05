@@ -23,6 +23,8 @@ VARIABLES = {
     "B2_DOCS_BUCKET_NAME": "CAMBIAR_POR_NOMBRE_BUCKET",
     "B2_REGION_NAME": "eu-central-003",
     "DBBACKUP_GPG_RECIPIENT": "HUELLA_DE_LA_CLAVE_PUBLICA_GPG",
+    # Omite la comprobación de confianza local; primero verifica la huella por otro canal.
+    "DBBACKUP_GPG_ALWAYS_TRUST": "true",
     "GNUPGHOME": r"C:\Users\USUARIO\AppData\Roaming\gnupg",
 }
 

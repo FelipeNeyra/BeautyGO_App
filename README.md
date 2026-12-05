@@ -59,7 +59,7 @@ python -m pip install -r requirements.txt
    ```powershell
    Copy-Item .\configuracion_entorno.example.py .\configuracion_entorno.py
    ```
-2. Edita y/o verifica `configuracion_entorno.py` y completa los valores de `DB_PASSWORD`, `B2_ACCESS_KEY_ID`, `B2_SECRET_ACCESS_KEY`, `DBBACKUP_GPG_RECIPIENT` y `GNUPGHOME`. Configura también `DB_NAME`, `DB_USER`, `DB_HOST`, `DB_PORT`, `B2_BUCKET_NAME` y `B2_REGION_NAME` si no corresponden a los valores de ejemplo establecidos en `settings.py`. El ejecutor carga este archivo al iniciar.
+2. Edita y/o verifica `configuracion_entorno.py` y completa los valores de `DB_PASSWORD`, `B2_ACCESS_KEY_ID`, `B2_SECRET_ACCESS_KEY`, `DBBACKUP_GPG_RECIPIENT` y `GNUPGHOME`. Configura también `DBBACKUP_GPG_ALWAYS_TRUST` como `"true"` después de verificar la huella, y ajusta `DB_NAME`, `DB_USER`, `DB_HOST`, `DB_PORT`, `B2_BUCKET_NAME` y `B2_REGION_NAME` si difieren de los defaults de `settings.py`. El ejecutor carga este archivo al iniciar.
 3. Obtén la clave pública del destinatario del respaldo y su huella primaria. En el equipo que creó la clave puedes exportar **solo la parte pública** mediante el siguiente comando:
 
    ```powershell
@@ -75,7 +75,7 @@ python -m pip install -r requirements.txt
    gpgconf --list-dirs homedir
    ```
 
-   En `configuracion_entorno.py`, establece `DBBACKUP_GPG_RECIPIENT` con la huella de la clave primaria destinataria otorgada por `gpg`(Corresponde a un valor hexádecimal de 40 caracteres) y `GNUPGHOME` con la ruta del llavero que devuelve `gpgconf --list-dirs homedir`. La ruta de GnuPG es local a cada equipo.
+   En `configuracion_entorno.py`, establece `DBBACKUP_GPG_RECIPIENT` con la huella de la clave primaria destinataria y `GNUPGHOME` con la ruta del llavero que devuelve `gpgconf --list-dirs homedir`. La ruta de GnuPG es local a cada equipo. La plantilla activa `DBBACKUP_GPG_ALWAYS_TRUST` para permitir el cifrado no interactivo en equipos que aún no han asignado confianza local a la clave. **Antes de usarlo, cada compañero debe comparar la huella completa recibida por un canal independiente y confiable.** Esta opción omite la comprobación de confianza de GPG; no autentica la clave ni la hace más segura.
 
 El archivo `configuracion_entorno.py` está excluido de Git. Copias con los valores de seguridad necesarios serán compartidos directamente con los usuarios y grupos de trabajo necesarios.
 
