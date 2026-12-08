@@ -82,7 +82,17 @@
   <div class="service-grid">
     {% for service in services %}
       <article class="card" data-service-categories="{{ service.category_keys|join:',' }}">
-        <div class="card-image" style="background-image:url('{{ service.image }}')"><span class="badge">{{ service.badge }}</span></div>
+        <div class="card-image" style="background-image:url('{{ service.image }}')"><span class="badge">{{ service.badge }}</span>
+          {% if booking_client and service.id %}
+            <form class="favorite-toggle-form" method="post">
+              {% csrf_token %}
+              <input type="hidden" name="favorite_service_id" value="{{ service.id }}">
+              <button class="favorite-toggle{% if service.is_favorite %} is-favorite{% endif %}" type="submit" aria-label="{% if service.is_favorite %}Quitar de favoritos{% else %}Agregar a favoritos{% endif %}" aria-pressed="{{ service.is_favorite|yesno:'true,false' }}" title="{% if service.is_favorite %}Quitar de favoritos{% else %}Agregar a favoritos{% endif %}">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>
+              </button>
+            </form>
+          {% endif %}
+        </div>
         <div class="card-body">
           <div class="card-meta"><span>{{ service.category }}</span><span>★ {{ service.rating }}</span></div>
           <h3>{{ service.name }}</h3><p>{{ service.provider }} · {{ service.duration }}</p>{% if service.description %}<p class="service-description">{{ service.description }}</p>{% endif %}

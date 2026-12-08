@@ -9,8 +9,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q, Sum
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q, Sum
 from .forms import (
     EditarUsuarioForm,
     RegistroForm,
@@ -27,6 +26,7 @@ from .models import (
     Prestador,
     Reserva,
     Servicio,
+    ServicioFavorito,
     SuscripcionPrestador,
 )
 
@@ -149,7 +149,7 @@ def _service_display_image(service, category, index=0):
     return _service_image(category, index)
 
 
-def _filtered_services(request):
+def _filtered_services(request, services_queryset=None, favorite_ids=None):
     query = request.GET.get('q', '').strip().lower()
     category = request.GET.get('categoria', '').strip().lower()
     ordering = request.GET.get('orden', 'nombre').strip().lower()
@@ -162,8 +162,13 @@ def _filtered_services(request):
         price_min, price_max = price_max, price_min
     if rating_min > rating_max:
         rating_min, rating_max = rating_max, rating_min
-    database_services = Servicio.objects.select_related(
-        'prestador_idprestador__usuario'
+    database_services = (
+        services_queryset
+        if services_queryset is not None
+        else Servicio.objects.all()
+    )
+    database_services = database_services.select_related(
+        'prestador_idprestador__usuario',
     ).filter(
         prestador_idprestador__estado_aprobacion=True,
         prestador_idprestador__usuario__isnull=False,
@@ -175,6 +180,12 @@ def _filtered_services(request):
     services = [
         {
             'id': service.idservicio,
+            'service': service,
+            'is_favorite': (
+                bool(service.cliente_favoritos)
+                if hasattr(service, 'cliente_favoritos')
+                else service.idservicio in (favorite_ids or set())
+            ),
             'provider_id': service.prestador_idprestador_id,
             'category': (
                 service.categoria_personalizada
@@ -291,6 +302,10 @@ def _catalog_category_keys(category):
 # Vista principal
 def home(request):
     client_profile = getattr(request.user, 'perfil_cliente', None)
+    if request.method == 'POST' and 'favorite_service_id' in request.POST:
+        _update_service_favorite(request, client_profile)
+        return redirect(request.get_full_path())
+
     prestador_profile = getattr(request.user, 'perfil_prestador', None)
     user_prestador_id = (
         prestador_profile.idprestador if prestador_profile is not None else None
@@ -306,8 +321,13 @@ def home(request):
         Pago.objects.filter(reserva_idreserva=confirmed_booking).first()
         if confirmed_booking else None
     )
+    favorite_ids = set(
+        ServicioFavorito.objects.filter(
+            cliente=client_profile,
+        ).values_list('servicio_id', flat=True)
+    ) if client_profile else set()
     services_page, service_querystring = _paginated_services(
-        _filtered_services(request),
+        _filtered_services(request, favorite_ids=favorite_ids),
         request,
     )
     service_price_min = _query_range_value(
@@ -571,9 +591,83 @@ def reservas(request):
 
 @login_required
 def favoritos(request):
+    client_profile = getattr(request.user, 'perfil_cliente', None)
+    if client_profile is None:
+        messages.info(
+            request,
+            'Los servicios favoritos están disponibles para cuentas de cliente.',
+        )
+        return redirect('home')
+
+    if request.method == 'POST':
+        _update_service_favorite(request, client_profile, remove=True)
+        return redirect(request.get_full_path())
+
+    favorite_services = Servicio.objects.filter(
+        favoritos_clientes__cliente=client_profile,
+    ).prefetch_related(
+        Prefetch(
+            'favoritos_clientes',
+            queryset=ServicioFavorito.objects.filter(cliente=client_profile),
+            to_attr='cliente_favoritos',
+        ),
+    )
+    services_page, service_querystring = _paginated_services(
+        _filtered_services(request, services_queryset=favorite_services),
+        request,
+    )
     return render(request, 'website/favoritos.html', {
-        'services': _filtered_services(request),
+        'services': services_page.object_list,
+        'services_page': services_page,
+        'services_page_range': services_page.paginator.get_elided_page_range(
+            services_page.number,
+        ),
+        'service_querystring': service_querystring,
+        'service_query': request.GET.get('q', '').strip(),
+        'service_category': request.GET.get('categoria', 'todo').strip().lower(),
+        'service_order': request.GET.get('orden', 'nombre').strip().lower(),
+        'booking_client': client_profile,
     })
+
+
+def _update_service_favorite(request, client_profile, remove=False):
+    if client_profile is None:
+        messages.error(
+            request,
+            'Debes tener un perfil de cliente para guardar servicios favoritos.',
+        )
+        return
+
+    service_id = request.POST.get('favorite_service_id', '')
+    if not service_id.isdigit():
+        messages.error(request, 'El servicio favorito seleccionado no es válido.')
+        return
+
+    service = Servicio.objects.filter(
+        pk=int(service_id),
+        prestador_idprestador__estado_aprobacion=True,
+    ).first()
+    if service is None:
+        messages.error(request, 'El servicio seleccionado ya no está disponible.')
+        return
+
+    if remove:
+        ServicioFavorito.objects.filter(
+            cliente=client_profile,
+            servicio=service,
+        ).delete()
+        messages.success(request, 'El servicio fue eliminado de tus favoritos.')
+    else:
+        favorite, created = ServicioFavorito.objects.get_or_create(
+            cliente=client_profile,
+            servicio=service,
+        )
+        if created:
+            messages.success(request, 'El servicio fue agregado a tus favoritos.')
+        else:
+            favorite.delete()
+            messages.success(request, 'El servicio fue eliminado de tus favoritos.')
+
 
 # --------- REGISTRO -------
 #Vista de Formulario de Registro (Usuario_Cliente)

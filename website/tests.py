@@ -19,6 +19,7 @@ from .models import (
     Prestador,
     Reserva,
     Servicio,
+    ServicioFavorito,
     ServicioHasLiquidacion,
     SuscripcionPrestador,
 )
@@ -45,6 +46,172 @@ def provider_application_files():
         'cedula_identificacion': cedula,
         'documentos_certificacion': certification,
     }
+
+
+class ServiceFavoritesTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='favorite-client',
+            email='favorite-client@example.com',
+            password='secure-test-password',
+        )
+        self.client_profile = Cliente.objects.create(
+            nombre='Favorite Client',
+            correo=self.user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=self.user,
+        )
+        provider_user = User.objects.create_user(
+            username='favorite-provider',
+            email='favorite-provider@example.com',
+        )
+        provider = Prestador.objects.create(
+            especialidad='Peluquería',
+            radio_cobertura='Copiapó',
+            estado_aprobacion=True,
+            usuario=provider_user,
+        )
+        self.service = Servicio.objects.create(
+            idservicio=1,
+            categoria='Peluquería',
+            nombre='Corte favorito',
+            descripcion='Corte de cabello a domicilio.',
+            duracion=60,
+            precio_base=12000,
+            prestador_idprestador=provider,
+        )
+        self.other_service = Servicio.objects.create(
+            idservicio=2,
+            categoria='Cejas',
+            nombre='Diseño ajeno',
+            descripcion='Servicio de cejas.',
+            duracion=30,
+            precio_base=8000,
+            prestador_idprestador=provider,
+        )
+        self.client.force_login(self.user)
+
+    def test_home_toggles_favorites_for_the_signed_in_client(self):
+        response = self.client.post(
+            reverse('home'),
+            {'favorite_service_id': self.service.pk},
+        )
+
+        self.assertRedirects(response, reverse('home'))
+        self.assertTrue(
+            ServicioFavorito.objects.filter(
+                cliente=self.client_profile,
+                servicio=self.service,
+            ).exists()
+        )
+        home_response = self.client.get(reverse('home'))
+        self.assertContains(home_response, 'aria-pressed="true"')
+        self.assertContains(home_response, 'href="/favoritos">Favoritos</a>')
+
+        self.client.post(
+            reverse('home'),
+            {'favorite_service_id': self.service.pk},
+        )
+
+        self.assertFalse(ServicioFavorito.objects.exists())
+        self.assertContains(self.client.get(reverse('home')), 'aria-pressed="false"')
+
+    def test_favorites_are_client_scoped_filterable_and_removable(self):
+        other_user = User.objects.create_user(
+            username='different-client',
+            email='different-client@example.com',
+        )
+        other_client = Cliente.objects.create(
+            nombre='Different Client',
+            correo=other_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='987654321',
+            usuario=other_user,
+        )
+        ServicioFavorito.objects.create(
+            cliente=self.client_profile,
+            servicio=self.service,
+        )
+        ServicioFavorito.objects.create(
+            cliente=other_client,
+            servicio=self.other_service,
+        )
+
+        response = self.client.get(reverse('favoritos'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="reservations-page"')
+        self.assertContains(response, 'class="reservation-card"')
+        self.assertContains(response, 'Corte favorito')
+        self.assertNotContains(response, 'Diseño ajeno')
+        self.assertEqual(self.client.get('/favoritos/').status_code, 200)
+        filtered_response = self.client.get(
+            reverse('favoritos'),
+            {'q': 'Diseño ajeno'},
+        )
+        self.assertEqual(filtered_response.context['services'], [])
+        self.assertContains(
+            filtered_response,
+            'No se encontraron favoritos con esos filtros.',
+        )
+
+        response = self.client.post(
+            reverse('favoritos'),
+            {'favorite_service_id': self.service.pk},
+        )
+
+        self.assertRedirects(response, reverse('favoritos'))
+        self.assertFalse(
+            ServicioFavorito.objects.filter(
+                cliente=self.client_profile,
+                servicio=self.service,
+            ).exists()
+        )
+        self.assertTrue(
+            ServicioFavorito.objects.filter(
+                cliente=other_client,
+                servicio=self.other_service,
+            ).exists()
+        )
+
+    def test_favorites_use_shared_service_pagination(self):
+        favorites = [self.service]
+        for service_id in range(3, 11):
+            favorites.append(Servicio.objects.create(
+                idservicio=service_id,
+                categoria='Peluquería',
+                nombre=f'Corte {service_id}',
+                descripcion='Corte de cabello.',
+                duracion=60,
+                precio_base=12000,
+                prestador_idprestador=self.service.prestador_idprestador,
+            ))
+        ServicioFavorito.objects.bulk_create([
+            ServicioFavorito(cliente=self.client_profile, servicio=service)
+            for service in favorites
+        ])
+
+        response = self.client.get(reverse('favoritos'), {'page': 2})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['services_page'].paginator.count, 9)
+        self.assertEqual(len(response.context['services']), 1)
+
+    def test_accounts_without_a_client_profile_cannot_add_favorites(self):
+        provider_only_user = User.objects.create_user(
+            username='provider-only',
+            email='provider-only@example.com',
+            password='secure-test-password',
+        )
+        self.client.force_login(provider_only_user)
+
+        self.client.post(
+            reverse('home'),
+            {'favorite_service_id': self.service.pk},
+        )
+
+        self.assertFalse(ServicioFavorito.objects.exists())
 
 
 class AdminDashboardTests(TestCase):

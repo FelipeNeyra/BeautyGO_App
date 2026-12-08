@@ -259,6 +259,28 @@ class Servicio(models.Model):
         db_table = 'servicio'
 
 
+class ServicioFavorito(models.Model):
+    cliente = models.ForeignKey(
+        Cliente,
+        on_delete=models.CASCADE,
+        related_name='servicios_favoritos',
+    )
+    servicio = models.ForeignKey(
+        Servicio,
+        on_delete=models.CASCADE,
+        related_name='favoritos_clientes',
+    )
+
+    class Meta:
+        db_table = 'servicio_favorito'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['cliente', 'servicio'],
+                name='unique_cliente_servicio_favorito',
+            ),
+        ]
+
+
 class ReservaHasServicio(models.Model):
     reserva = models.ForeignKey(
         Reserva,
