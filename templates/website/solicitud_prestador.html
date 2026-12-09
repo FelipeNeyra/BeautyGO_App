@@ -70,6 +70,7 @@
             {{ prestador_form.servicios_ofrecidos }}
           </div>
           {% for error in prestador_form.servicios_ofrecidos.errors %}<span class="field-error">{{ error }}</span>{% endfor %}
+          <span class="field-error" id="services-selection-error" hidden aria-live="polite">Debes seleccionar al menos una categoría de servicio para postular.</span>
         </div>
         <div class="provider-application-field full" id="custom-specialty-field" hidden>
           <label for="{{ prestador_form.especialidad_personalizada.id_for_label }}">{{ prestador_form.especialidad_personalizada.label }} *</label>
@@ -110,8 +111,13 @@
 </main>
 <script>
   (() => {
+    const applicationForm = document.querySelector('.provider-application-form');
     const serviceOptions = document.querySelectorAll(
       'input[name="{{ prestador_form.servicios_ofrecidos.html_name }}"]',
+    );
+    const serviceSelectionError = document.getElementById('services-selection-error');
+    const hasSelectedService = () => Array.from(serviceOptions).some(
+      (option) => option.checked,
     );
     const customServiceField = document.getElementById('custom-specialty-field');
     const customServiceInput = document.getElementById('{{ prestador_form.especialidad_personalizada.id_for_label }}');
@@ -125,9 +131,22 @@
     };
 
     serviceOptions.forEach((option) => {
-      option.addEventListener('change', updateCustomServiceField);
+      option.addEventListener('change', () => {
+        updateCustomServiceField();
+        if (hasSelectedService()) serviceSelectionError.hidden = true;
+      });
     });
     updateCustomServiceField();
+
+    applicationForm.addEventListener('invalid', () => {
+      if (!hasSelectedService()) serviceSelectionError.hidden = false;
+    }, true);
+    applicationForm.addEventListener('submit', (event) => {
+      if (!hasSelectedService()) {
+        event.preventDefault();
+        serviceSelectionError.hidden = false;
+      }
+    });
 
     const identityInput = document.getElementById('{{ prestador_form.cedula_identificacion.id_for_label }}');
     const identityPreview = document.getElementById('identity-image-preview');

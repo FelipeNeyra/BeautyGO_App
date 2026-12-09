@@ -1,3 +1,5 @@
+import re
+
 from django import forms
 from .models import Cliente, Prestador, Servicio
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
@@ -77,11 +79,34 @@ class EditarUsuarioForm(forms.ModelForm):
         return email
 
 
+class TelephoneInput(forms.TextInput):
+    input_type = 'tel'
+
+
 # Formulario de Registro de Cliente
 class RegistroClienteForm(forms.ModelForm):
+    telefono = forms.CharField(
+        max_length=20,
+        label='Teléfono',
+        widget=TelephoneInput(attrs={
+            'pattern': r'^(\+?56)?9\d{8}$',
+            'placeholder': 'Ej. +56912345678',
+        }),
+    )
+
     class Meta:
         model = Cliente
         fields = ['nombre', 'direccion_domicilio', 'telefono']
+
+    def clean_telefono(self):
+        telefono = re.sub(r'[\s-]', '', self.cleaned_data['telefono'])
+        if not re.fullmatch(r'(?:\+?56)?9[0-9]{8}', telefono):
+            raise forms.ValidationError(
+                'Ingresa un número de teléfono chileno válido '
+                '(ej. +56912345678 o 912345678).'
+            )
+        return telefono
+
 
 # Formulario de Registro de Prestador
 class RegistroPrestadorForm(forms.ModelForm):
@@ -100,6 +125,7 @@ class RegistroPrestadorForm(forms.ModelForm):
             (OTRO_SERVICIO, 'Otro'),
         ],
         label='Servicios que quieres ofrecer',
+        required=False,
         widget=forms.CheckboxSelectMultiple(
             attrs={'class': 'provider-service-options'},
         ),
@@ -179,6 +205,7 @@ class RegistroPrestadorForm(forms.ModelForm):
         self.fields['radio_cobertura'].widget.attrs.update({
             'class': 'provider-form-control',
             'placeholder': 'Ej. Copiapó',
+            'pattern': r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+',
         })
 
     def _validate_magic_extension(self, uploaded_file, allowed_extensions, allowed_mimes):
@@ -238,6 +265,11 @@ class RegistroPrestadorForm(forms.ModelForm):
     def clean(self):
         cleaned_data = super().clean()
         selected_services = cleaned_data.get('servicios_ofrecidos', [])
+        if not selected_services:
+            self.add_error(
+                'servicios_ofrecidos',
+                'Debes seleccionar al menos una categoría de servicio para postular.',
+            )
         offered_services = [
             service
             for service in selected_services
@@ -261,6 +293,17 @@ class RegistroPrestadorForm(forms.ModelForm):
             cleaned_data['especialidad'] = offered_services[0]
 
         return cleaned_data
+
+    def clean_radio_cobertura(self):
+        radio_cobertura = self.cleaned_data['radio_cobertura']
+        if not re.fullmatch(
+            r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+',
+            radio_cobertura,
+        ):
+            raise forms.ValidationError(
+                'Ingresa un nombre de comuna o sector válido (solo letras y espacios).'
+            )
+        return radio_cobertura
 
 
 class ServicioForm(forms.ModelForm):

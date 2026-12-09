@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from functools import wraps
 from math import isfinite
+import re
 
 from django.shortcuts import redirect, render, get_object_or_404
 from django.http import FileResponse, Http404
@@ -43,6 +44,55 @@ def _reservation_datetime(reservation_date, reservation_time):
     return timezone.make_aware(
         datetime.combine(reservation_date, reservation_time),
         timezone.get_current_timezone(),
+    )
+
+
+_BOOKING_LETTERS = re.compile(r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+')
+_BOOKING_ADDRESS_CHARACTERS = re.compile(
+    r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9 ]+'
+)
+
+
+def _has_booking_vowel(value):
+    return len(re.findall(r'[aeiouáéíóúü]', value, re.IGNORECASE)) >= 2
+
+
+def _is_valid_booking_name(value):
+    return (
+        bool(_BOOKING_LETTERS.fullmatch(value))
+        and sum(char.isalpha() for char in value) >= 3
+    )
+
+
+def _is_valid_booking_commune(value):
+    return (
+        len(value) >= 4
+        and bool(_BOOKING_LETTERS.fullmatch(value))
+        and _has_booking_vowel(value)
+    )
+
+
+def _is_valid_booking_address(value):
+    has_letter = any(char.isalpha() for char in value)
+    return (
+        len(value) >= 4
+        and bool(_BOOKING_ADDRESS_CHARACTERS.fullmatch(value))
+        and has_letter
+        and (any(char.isdigit() for char in value) or _has_booking_vowel(value))
+    )
+
+
+def _is_valid_card_expiry(value):
+    match = re.fullmatch(r'(0[1-9]|1[0-2])/([0-9]{2})', value)
+    if not match:
+        return False
+
+    expiry_month = int(match.group(1))
+    expiry_year = 2000 + int(match.group(2))
+    current_date = timezone.localdate()
+    return (expiry_year, expiry_month) >= (
+        current_date.year,
+        current_date.month,
     )
 
 SERVICE_CATALOG = [
@@ -433,15 +483,22 @@ def reservas(request):
         contact_name = request.POST.get('contact_name', '').strip()
         contact_email = request.POST.get('contact_email', '').strip()
         contact_phone = request.POST.get('contact_phone', '').strip()
+        commune = request.POST.get('commune', '').strip()
         address = request.POST.get('address', '').strip()
+        card_name = request.POST.get('card_name', '').strip()
+        card_number = request.POST.get('card_number', '').strip()
+        card_expiry = request.POST.get('card_expiry', '').strip()
+        card_cvv = request.POST.get('card_cvv', '').strip()
         payment_status = request.POST.get('payment_status')
         is_administrator = (
             request.user.is_superuser
             or Administrador.objects.filter(usuario_id=request.user.pk).exists()
         )
-        if not all((service_id, selected_date, selected_time, contact_name,
-                    contact_email, contact_phone, address)):
-            messages.error(request, 'Completa todos los datos de la reserva.')
+        if not all((service_id, selected_date, selected_time)):
+            messages.error(
+                request,
+                'Selecciona un servicio, una fecha y un horario para reservar.',
+            )
             return redirect('home')
         if cliente is None and not is_administrator:
             messages.error(
@@ -449,9 +506,64 @@ def reservas(request):
                 'Debes tener un perfil de cliente para agendar un servicio.',
             )
             return redirect('home')
-        if '@' not in contact_email or len(contact_phone) < 8:
-            messages.error(request, 'Revisa tu correo y teléfono antes de continuar.')
+
+        contact_validations = (
+            (
+                _is_valid_booking_name(contact_name),
+                'Nombre completo: ingresa al menos 3 letras; solo se permiten letras y espacios.',
+            ),
+            (
+                bool(re.fullmatch(r'(?:\+569|9)[0-9]{8}', contact_phone)),
+                'Teléfono: usa el formato +569XXXXXXXX o 9XXXXXXXX.',
+            ),
+            (
+                _is_valid_booking_commune(commune),
+                'Comuna: ingresa un nombre válido de al menos 4 caracteres (solo letras y espacios).',
+            ),
+            (
+                _is_valid_booking_address(address),
+                'Dirección de atención: ingresa al menos 4 caracteres válidos, con letras y números o un nombre de calle válido.',
+            ),
+            (
+                bool(contact_email and '@' in contact_email),
+                'Correo electrónico: ingresa una dirección válida.',
+            ),
+        )
+        invalid_contact = next(
+            (error for is_valid, error in contact_validations if not is_valid),
+            None,
+        )
+        if invalid_contact:
+            messages.error(request, invalid_contact)
             return redirect('home')
+
+        card_number_digits = card_number.replace(' ', '')
+        card_validations = (
+            (
+                _is_valid_booking_name(card_name),
+                'Nombre en la tarjeta: ingresa al menos 3 letras; solo se permiten letras y espacios.',
+            ),
+            (
+                bool(re.fullmatch(r'[0-9]{16}', card_number_digits)),
+                'Número de tarjeta: ingresa exactamente 16 dígitos; puedes separarlos con espacios.',
+            ),
+            (
+                _is_valid_card_expiry(card_expiry),
+                'Vencimiento: usa MM/AA con un mes válido y una fecha vigente.',
+            ),
+            (
+                bool(re.fullmatch(r'[0-9]{3,4}', card_cvv)),
+                'CVV: ingresa exactamente 3 o 4 dígitos.',
+            ),
+        )
+        invalid_card_field = next(
+            (error for is_valid, error in card_validations if not is_valid),
+            None,
+        )
+        if invalid_card_field:
+            messages.error(request, invalid_card_field)
+            return redirect('home')
+
         if payment_status != 'success':
             messages.error(request, 'El pago no fue aprobado. La reserva no fue creada.')
             return redirect('home')

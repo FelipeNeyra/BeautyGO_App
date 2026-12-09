@@ -3,13 +3,14 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
 import base64
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from datetime import datetime, timedelta
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from .forms import RegistroClienteForm
 from .models import (
     Administrador,
     Cliente,
@@ -46,6 +47,70 @@ def provider_application_files():
         'cedula_identificacion': cedula,
         'documentos_certificacion': certification,
     }
+
+
+def booking_payment_data():
+    return {
+        'card_name': 'Cliente de prueba',
+        'card_number': '4242 4242 4242 4242',
+        'card_expiry': '12/30',
+        'card_cvv': '123',
+    }
+
+
+class RegistroClienteTelefonoTests(SimpleTestCase):
+    def test_phone_number_is_normalized_and_validated(self):
+        valid_phone_numbers = {
+            '+56 9 1234-5678': '+56912345678',
+            '9-1234 5678': '912345678',
+        }
+        for entered_phone, expected_phone in valid_phone_numbers.items():
+            with self.subTest(phone=entered_phone):
+                form = RegistroClienteForm(data={
+                    'nombre': 'Cliente de prueba',
+                    'direccion_domicilio': 'Copiapó',
+                    'telefono': entered_phone,
+                })
+
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertEqual(
+                    form.cleaned_data['telefono'],
+                    expected_phone,
+                )
+
+    def test_invalid_phone_numbers_show_the_requested_error(self):
+        invalid_phone_numbers = (
+            '5691234567',
+            '+5691234567a',
+            '1234567890',
+        )
+        for phone in invalid_phone_numbers:
+            with self.subTest(phone=phone):
+                form = RegistroClienteForm(data={
+                    'nombre': 'Cliente de prueba',
+                    'direccion_domicilio': 'Copiapó',
+                    'telefono': phone,
+                })
+
+                self.assertFalse(form.is_valid())
+                self.assertIn(
+                    'Ingresa un número de teléfono chileno válido '
+                    '(ej. +56912345678 o 912345678).',
+                    form.errors['telefono'],
+                )
+
+    def test_phone_widget_includes_tel_pattern_and_placeholder(self):
+        phone_widget = RegistroClienteForm().fields['telefono'].widget
+
+        self.assertEqual(phone_widget.input_type, 'tel')
+        self.assertEqual(
+            phone_widget.attrs['pattern'],
+            r'^(\+?56)?9\d{8}$',
+        )
+        self.assertEqual(
+            phone_widget.attrs['placeholder'],
+            'Ej. +56912345678',
+        )
 
 
 class ServiceFavoritesTests(TestCase):
@@ -1513,6 +1578,59 @@ class ProviderDashboardTests(TestCase):
         self.assertFalse(Prestador.objects.filter(usuario=new_user).exists())
         self.assertContains(response, 'Escribe el servicio que ofreces.')
 
+    def test_provider_application_requires_at_least_one_service_category(self):
+        new_user = User.objects.create_user(
+            username='no-service-provider',
+            email='no-service-provider@example.com',
+            password='secure-test-password',
+        )
+        Cliente.objects.create(
+            nombre='Nuevo cliente',
+            correo=new_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=new_user,
+        )
+        self.client.force_login(new_user)
+
+        response = self.client.post(reverse('solicitud_prestador'), {
+            'radio_cobertura': 'Copiapó',
+        } | provider_application_files())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Prestador.objects.filter(usuario=new_user).exists())
+        self.assertContains(
+            response,
+            'Debes seleccionar al menos una categoría de servicio para postular.',
+        )
+
+    def test_provider_application_rejects_invalid_commune_or_sector(self):
+        new_user = User.objects.create_user(
+            username='invalid-sector-provider',
+            email='invalid-sector-provider@example.com',
+            password='secure-test-password',
+        )
+        Cliente.objects.create(
+            nombre='Nuevo cliente',
+            correo=new_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=new_user,
+        )
+        self.client.force_login(new_user)
+
+        response = self.client.post(reverse('solicitud_prestador'), {
+            'servicios_ofrecidos': ['Peluquería'],
+            'radio_cobertura': 'Copiapó 123!',
+        } | provider_application_files())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Prestador.objects.filter(usuario=new_user).exists())
+        self.assertContains(
+            response,
+            'Ingresa un nombre de comuna o sector válido (solo letras y espacios).',
+        )
+
     def test_provider_application_can_offer_multiple_services(self):
         new_user = User.objects.create_user(
             username='multiple-service-provider',
@@ -1563,9 +1681,111 @@ class ProviderDashboardTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="custom-specialty-field" hidden')
         self.assertContains(response, 'Puedes seleccionar uno o varios servicios.')
+        self.assertContains(
+            response,
+            'pattern="[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+"',
+        )
 
 
 class PrivilegedBookingTests(TestCase):
+    def test_booking_rejects_invalid_contact_and_card_fields(self):
+        provider_user = User.objects.create_user(
+            username='validation-provider',
+            email='validation-provider@example.com',
+        )
+        provider = Prestador.objects.create(
+            especialidad='Faciales',
+            numCertificacion_sanitaria='CERT-VALIDATION',
+            radio_cobertura='Copiapó',
+            estado_aprobacion=True,
+            usuario=provider_user,
+        )
+        service = Servicio.objects.create(
+            idservicio=45,
+            nombre='Servicio de validación',
+            duracion=60,
+            precio_base=25000,
+            prestador_idprestador=provider,
+        )
+        client_user = User.objects.create_user(
+            username='validation-client',
+            email='validation-client@example.com',
+        )
+        Cliente.objects.create(
+            nombre='Cliente de prueba',
+            correo=client_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=client_user,
+        )
+        self.client.force_login(client_user)
+
+        booking_data = {
+            'service_id': str(service.pk),
+            'date': (timezone.localdate() + timedelta(days=3)).isoformat(),
+            'time': '10:00',
+            'contact_name': 'Cliente de prueba',
+            'contact_email': client_user.email,
+            'contact_phone': '912345678',
+            'commune': 'Copiapó',
+            'address': 'Avenida Los Carrera 123',
+            'payment_status': 'success',
+            **booking_payment_data(),
+        }
+        invalid_fields = (
+            (
+                'contact_name',
+                'A1',
+                'Nombre completo:',
+            ),
+            (
+                'contact_phone',
+                '91234567',
+                'Teléfono:',
+            ),
+            (
+                'commune',
+                'wefwf',
+                'Comuna:',
+            ),
+            (
+                'address',
+                'wefwf',
+                'Dirección de atención:',
+            ),
+            (
+                'card_name',
+                'A1',
+                'Nombre en la tarjeta:',
+            ),
+            (
+                'card_number',
+                '4242 4242 4242 424',
+                'Número de tarjeta:',
+            ),
+            (
+                'card_expiry',
+                '12/22',
+                'Vencimiento:',
+            ),
+            (
+                'card_cvv',
+                '12x',
+                'CVV:',
+            ),
+        )
+
+        for field, value, error_label in invalid_fields:
+            with self.subTest(field=field):
+                response = self.client.post(
+                    reverse('reservas'),
+                    {**booking_data, field: value},
+                    follow=True,
+                )
+
+                self.assertContains(response, error_label)
+                self.assertFalse(Reserva.objects.exists())
+
     def test_booking_time_is_saved_and_read_as_local_time(self):
         provider_user = User.objects.create_user(
             username='timezone-provider',
@@ -1606,8 +1826,10 @@ class PrivilegedBookingTests(TestCase):
             'contact_name': 'Cliente zona horaria',
             'contact_email': client_user.email,
             'contact_phone': '912345678',
+            'commune': 'Copiapó',
             'address': 'Copiapó',
             'payment_status': 'success',
+            **booking_payment_data(),
         })
 
         reservation = Reserva.objects.get(
@@ -1722,8 +1944,10 @@ class PrivilegedBookingTests(TestCase):
             'contact_name': 'Cliente de prueba',
             'contact_email': client_user.email,
             'contact_phone': '912345678',
+            'commune': 'Copiapó',
             'address': 'Copiapó',
             'payment_status': 'success',
+            **booking_payment_data(),
         }
 
         first_response = self.client.post(reverse('reservas'), {
@@ -1800,8 +2024,10 @@ class PrivilegedBookingTests(TestCase):
             'contact_name': 'Cliente ocupado',
             'contact_email': client_user.email,
             'contact_phone': '912345678',
+            'commune': 'Copiapó',
             'address': 'Copiapó',
             'payment_status': 'success',
+            **booking_payment_data(),
         }
 
         first_response = self.client.post(reverse('reservas'), {
@@ -1932,8 +2158,10 @@ class PrivilegedBookingTests(TestCase):
             'contact_name': 'Proveedor cliente',
             'contact_email': provider_user.email,
             'contact_phone': '912345678',
+            'commune': 'Copiapó',
             'address': 'Copiapó',
             'payment_status': 'success',
+            **booking_payment_data(),
         })
 
         self.assertEqual(response.status_code, 302)
@@ -1978,8 +2206,10 @@ class PrivilegedBookingTests(TestCase):
             'contact_name': 'Administración Beauty Go',
             'contact_email': admin_user.email,
             'contact_phone': '912345678',
+            'commune': 'Copiapó',
             'address': 'Copiapó',
             'payment_status': 'success',
+            **booking_payment_data(),
         })
 
         self.assertEqual(response.status_code, 302)

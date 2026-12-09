@@ -185,6 +185,7 @@
     </div>
     <form method="post" action="{% url 'reservas' %}" id="booking-form">
       {% csrf_token %}
+      <p class="message error booking-validation-error" role="alert" hidden></p>
       <input type="hidden" name="service_id" id="booking-service-id">
       <div class="booking-step booking-step-selection">
         <h3>1. Elige un día disponible</h3>
@@ -203,11 +204,11 @@
         <div class="booking-notice"><strong class="booking-provider-name"></strong> · <span class="booking-date-label"></span> a las <span class="booking-time-label"></span><small>El profesional irá a la dirección que indiques.</small></div>
         <h3>Datos de contacto y domicilio</h3>
         <div class="booking-fields">
-          <label>Nombre completo *<input name="contact_name" required value="{{ booking_client.nombre|default:'' }}"></label>
-          <label>Teléfono *<input name="contact_phone" required value="{{ booking_client.telefono|default:'' }}"></label>
+          <label>Nombre completo *<input name="contact_name" required minlength="3" maxlength="45" pattern="[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]{3,}" value="{{ booking_client.nombre|default:'' }}"></label>
+          <label>Teléfono *<input name="contact_phone" required maxlength="12" pattern="(?:\+569|9)[0-9]{8}" inputmode="tel" value="{{ booking_client.telefono|default:'' }}"></label>
           <label>Correo electrónico *<input name="contact_email" type="email" required value="{{ booking_client.correo|default:user.email }}"></label>
-          <label>Comuna *<input name="commune" required value="Copiapó"></label>
-          <label class="full">Dirección de atención *<input name="address" required value="{{ booking_client.direccion_domicilio|default:'' }}"></label>
+          <label>Comuna *<input name="commune" required minlength="4" maxlength="45" pattern="[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]{4,}" value="Copiapó"></label>
+          <label class="full">Dirección de atención *<input name="address" required minlength="4" maxlength="45" pattern="[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9 ]{4,}" value="{{ booking_client.direccion_domicilio|default:'' }}"></label>
         </div>
         <div class="booking-actions"><button class="booking-prev" type="button">Volver</button><button class="booking-next booking-submit" type="button">Revisar abono</button></div>
       </div>
@@ -219,7 +220,7 @@
       <div class="booking-step" hidden>
         <div class="booking-notice">Pagarás <strong class="booking-deposit-value"></strong> para reservar el horario. En este prototipo el pago se simula.</div>
         <h3>Datos de la tarjeta</h3>
-        <div class="booking-fields"><label class="full">Nombre en la tarjeta *<input name="card_name"></label><label class="full">Número de tarjeta *<input name="card_number" inputmode="numeric" placeholder="4242 4242 4242 4242"></label><label>Vencimiento *<input name="card_expiry" placeholder="MM/AA"></label><label>CVV *<input name="card_cvv" placeholder="123"></label></div>
+        <div class="booking-fields"><label class="full">Nombre en la tarjeta *<input name="card_name" required minlength="3" maxlength="45" pattern="[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]{3,}"></label><label class="full">Número de tarjeta *<input name="card_number" required inputmode="numeric" maxlength="19" pattern="[0-9 ]+" placeholder="4242 4242 4242 4242"></label><label>Vencimiento *<input name="card_expiry" required maxlength="5" pattern="(0[1-9]|1[0-2])/[0-9]{2}" placeholder="MM/AA"></label><label>CVV *<input name="card_cvv" required inputmode="numeric" minlength="3" maxlength="4" pattern="[0-9]{3,4}" placeholder="123"></label></div>
         <input type="hidden" name="date" id="booking-date" required><input type="hidden" name="time" id="booking-time" required><input type="hidden" name="payment_status" id="payment-status">
         <div class="booking-actions"><button class="booking-prev" type="button">Volver al resumen</button><button class="booking-pay booking-submit" type="button">Pagar y reservar</button></div>
         <button class="booking-reject" type="button">Simular pago rechazado</button>
@@ -246,11 +247,133 @@
     const dateButtons = modal.querySelectorAll('.booking-dates button');
     const timeButtons = modal.querySelectorAll('.booking-times button');
     const form = modal.querySelector('#booking-form');
+    const validationMessage = modal.querySelector('.booking-validation-error');
     const steps = [...modal.querySelectorAll('.booking-step')];
     const progress = modal.querySelectorAll('.booking-progress i');
     let currentStep = 0;
     let selectedProviderId = null;
     let selectedServiceDuration = 0;
+    const letterPattern = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]$/;
+    const lettersOnlyPattern = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/;
+    const addressCharactersPattern = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9 ]+$/;
+    const countLetters = (value) => Array.from(value).filter(
+      (character) => letterPattern.test(character),
+    ).length;
+    const hasVowel = (value) => (
+      (value.match(/[aeiouáéíóúü]/gi) || []).length >= 2
+    );
+    const isValidName = (value) => (
+      lettersOnlyPattern.test(value) && countLetters(value) >= 3
+    );
+    const isValidCommune = (value) => (
+      value.length >= 4
+      && lettersOnlyPattern.test(value)
+      && hasVowel(value)
+    );
+    const isValidAddress = (value) => (
+      value.length >= 4
+      && addressCharactersPattern.test(value)
+      && countLetters(value) > 0
+      && (/[0-9]/.test(value) || hasVowel(value))
+    );
+    const showValidationError = (input, message) => {
+      validationMessage.textContent = message;
+      validationMessage.hidden = false;
+      input.setAttribute('aria-invalid', 'true');
+      input.focus();
+    };
+    const clearValidationError = () => {
+      validationMessage.hidden = true;
+      modal.querySelectorAll('[aria-invalid="true"]').forEach((input) => {
+        input.removeAttribute('aria-invalid');
+      });
+    };
+    form.querySelectorAll('input:not([type="hidden"])').forEach((input) => {
+      input.addEventListener('input', clearValidationError);
+    });
+    const validateContactDetails = () => {
+      const name = form.elements.contact_name.value.trim();
+      const phone = form.elements.contact_phone.value.trim();
+      const email = form.elements.contact_email;
+      const commune = form.elements.commune.value.trim();
+      const address = form.elements.address.value.trim();
+      if (!isValidName(name)) {
+        showValidationError(form.elements.contact_name, 'Nombre completo: ingresa al menos 3 letras; solo se permiten letras y espacios.');
+        return false;
+      }
+      if (!/^(?:\+569|9)[0-9]{8}$/.test(phone)) {
+        showValidationError(form.elements.contact_phone, 'Teléfono: usa el formato +569XXXXXXXX o 9XXXXXXXX.');
+        return false;
+      }
+      if (!email.checkValidity()) {
+        showValidationError(email, 'Correo electrónico: ingresa una dirección válida.');
+        return false;
+      }
+      if (!isValidCommune(commune)) {
+        showValidationError(form.elements.commune, 'Comuna: ingresa un nombre válido de al menos 4 caracteres (solo letras y espacios).');
+        return false;
+      }
+      if (!isValidAddress(address)) {
+        showValidationError(form.elements.address, 'Dirección de atención: ingresa al menos 4 caracteres válidos, con letras y números o un nombre de calle válido.');
+        return false;
+      }
+      return true;
+    };
+    const validateCardDetails = () => {
+      const cardName = form.elements.card_name.value.trim();
+      const cardNumber = form.elements.card_number.value.trim();
+      const cardExpiry = form.elements.card_expiry.value.trim();
+      const cardCvv = form.elements.card_cvv.value.trim();
+      if (!isValidName(cardName)) {
+        showValidationError(form.elements.card_name, 'Nombre en la tarjeta: ingresa al menos 3 letras; solo se permiten letras y espacios.');
+        return false;
+      }
+      if (!/^[0-9]{16}$/.test(cardNumber.replace(/ /g, ''))) {
+        showValidationError(form.elements.card_number, 'Número de tarjeta: ingresa exactamente 16 dígitos; puedes separarlos con espacios.');
+        return false;
+      }
+      const expiryMatch = /^(0[1-9]|1[0-2])\/([0-9]{2})$/.exec(cardExpiry);
+      if (expiryMatch) {
+        const expiryYear = 2000 + Number(expiryMatch[2]);
+        const now = new Date();
+        const currentYear = now.getFullYear();
+        const currentMonth = now.getMonth() + 1;
+        if (
+          expiryYear < currentYear
+          || (expiryYear === currentYear && Number(expiryMatch[1]) < currentMonth)
+        ) {
+          showValidationError(form.elements.card_expiry, 'Vencimiento: usa MM/AA con un mes válido y una fecha vigente.');
+          return false;
+        }
+      } else {
+        showValidationError(form.elements.card_expiry, 'Vencimiento: usa MM/AA con un mes válido y una fecha vigente.');
+        return false;
+      }
+      if (!/^[0-9]{3,4}$/.test(cardCvv)) {
+        showValidationError(form.elements.card_cvv, 'CVV: ingresa exactamente 3 o 4 dígitos.');
+        return false;
+      }
+      return true;
+    };
+    const cardExpiryInput = form.elements.card_expiry;
+    cardExpiryInput.addEventListener('input', () => {
+      const currentValue = cardExpiryInput.value;
+      if (/[^0-9/]/.test(currentValue)) return;
+
+      const cursor = cardExpiryInput.selectionStart;
+      const digitsBeforeCursor = currentValue
+        .slice(0, cursor)
+        .replace(/[^0-9]/g, '').length;
+      const digits = currentValue.replace(/[^0-9]/g, '').slice(0, 4);
+      const formattedValue = digits.length >= 2
+        ? `${digits.slice(0, 2)}/${digits.slice(2)}`
+        : digits;
+      const formattedCursor = digitsBeforeCursor >= 2
+        ? digitsBeforeCursor + 1
+        : digitsBeforeCursor;
+      cardExpiryInput.value = formattedValue;
+      cardExpiryInput.setSelectionRange(formattedCursor, formattedCursor);
+    });
     const updateOccupiedTimes = () => {
       const selectedDate = modal.querySelector('#booking-date').value;
       const occupied = selectedProviderId && selectedDate
@@ -283,6 +406,7 @@
       modal.hidden = !open;
       document.body.classList.toggle('modal-open', open);
       if (open) {
+        clearValidationError();
         modal.querySelector('#booking-date').value = '';
         modal.querySelector('#booking-time').value = '';
         dateButtons.forEach((item) => item.classList.remove('active'));
@@ -329,7 +453,7 @@
         alert('Selecciona un día y un horario para continuar.');
         return;
       }
-      if (currentStep === 1 && ![...modal.querySelectorAll('.booking-step')[1].querySelectorAll('input[required]')].every((input) => input.reportValidity())) return;
+      if (currentStep === 1 && !validateContactDetails()) return;
       if (currentStep === 2) {
         modal.querySelector('.booking-address-label').textContent = modal.querySelector('[name="address"]').value;
       }
@@ -337,11 +461,7 @@
     }));
     modal.querySelectorAll('.booking-prev').forEach((button) => button.addEventListener('click', () => setStep(Math.max(0, currentStep - 1))));
     modal.querySelector('.booking-pay').addEventListener('click', () => {
-      const cardFields = modal.querySelectorAll('[name="card_name"], [name="card_number"], [name="card_expiry"], [name="card_cvv"]');
-      if (![...cardFields].every((input) => input.value.trim())) {
-        alert('Completa los datos de la tarjeta para continuar.');
-        return;
-      }
+      if (!validateCardDetails()) return;
       modal.querySelector('#payment-status').value = 'success';
       window.showActionConfirmation({
         title: '¿Confirmas que deseas pagar y reservar?',
