@@ -1687,6 +1687,163 @@ class ProviderDashboardTests(TestCase):
         )
 
 
+class ReservationCancellationTests(TestCase):
+    def setUp(self):
+        self.provider_user = User.objects.create_user(
+            username='cancellation-provider',
+            email='cancellation-provider@example.com',
+        )
+        self.provider = Prestador.objects.create(
+            especialidad='Faciales',
+            radio_cobertura='Copiapó',
+            estado_aprobacion=True,
+            usuario=self.provider_user,
+        )
+        self.service = Servicio.objects.create(
+            idservicio=46,
+            nombre='Servicio cancelable',
+            duracion=60,
+            precio_base=25000,
+            prestador_idprestador=self.provider,
+        )
+        self.client_user = User.objects.create_user(
+            username='cancellation-client',
+            email='cancellation-client@example.com',
+        )
+        self.client_profile = Cliente.objects.create(
+            nombre='Cliente de cancelación',
+            correo=self.client_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=self.client_user,
+        )
+        self.reservation_date = timezone.localdate() + timedelta(days=2)
+        self.reservation = Reserva.objects.create(
+            idreserva=46,
+            fecha=self.reservation_date,
+            hora_bloque=timezone.now() + timedelta(days=2),
+            direccion_visita='Copiapó',
+            estado='Pendiente',
+            cliente_idcliente=self.client_profile,
+        )
+        self.reservation.servicios.add(self.service)
+        self.payment = Pago.objects.create(
+            idpago=46,
+            monto_total=7500,
+            metodo_pago='Simulación Webpay aprobada',
+            reserva_idreserva=self.reservation,
+        )
+        self.client.force_login(self.client_user)
+
+    def test_client_can_cancel_and_release_the_reserved_time(self):
+        slot_key = f'{self.provider.pk}|{self.reservation_date.isoformat()}'
+        reservations_page = self.client.get(reverse('reservas'))
+        self.assertContains(reservations_page, 'Cancelar reserva')
+        self.assertContains(
+            reservations_page,
+            '¿Confirmas que deseas cancelar esta reserva?',
+        )
+        before_cancellation = self.client.get(reverse('home'))
+        self.assertIn(
+            slot_key,
+            before_cancellation.context['booking_occupied_intervals'],
+        )
+
+        response = self.client.post(
+            reverse('cancelar_reserva', args=[self.reservation.pk]),
+            follow=True,
+        )
+
+        self.assertContains(
+            response,
+            'Tu reserva ha sido cancelada correctamente. Se ha procesado la '
+            'devolución simulada de tu abono.',
+        )
+        self.reservation.refresh_from_db()
+        self.payment.refresh_from_db()
+        self.assertEqual(self.reservation.estado, 'Cancelada')
+        self.assertTrue(Pago.objects.filter(pk=self.payment.pk).exists())
+        self.assertEqual(self.payment.monto_total, 7500)
+        self.assertIn('(devolución sim.)', self.payment.metodo_pago)
+
+        after_cancellation = self.client.get(reverse('home'))
+        self.assertNotIn(
+            slot_key,
+            after_cancellation.context['booking_occupied_intervals'],
+        )
+
+    def test_confirmed_reservation_can_be_cancelled(self):
+        self.reservation.estado = 'Confirmada'
+        self.reservation.save(update_fields=['estado'])
+
+        response = self.client.post(
+            reverse('cancelar_reserva', args=[self.reservation.pk]),
+            follow=True,
+        )
+
+        self.assertContains(response, 'Tu reserva ha sido cancelada correctamente.')
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.estado, 'Cancelada')
+
+    def test_client_cannot_cancel_another_clients_reservation(self):
+        other_user = User.objects.create_user(
+            username='other-cancellation-client',
+            email='other-cancellation-client@example.com',
+        )
+        self.client.force_login(other_user)
+
+        response = self.client.post(
+            reverse('cancelar_reserva', args=[self.reservation.pk]),
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.estado, 'Pendiente')
+
+    def test_only_pending_or_confirmed_reservations_can_be_cancelled(self):
+        for state in ('Completada', 'Rechazada', 'Cancelada'):
+            with self.subTest(state=state):
+                self.reservation.estado = state
+                self.reservation.save(update_fields=['estado'])
+
+                response = self.client.post(
+                    reverse('cancelar_reserva', args=[self.reservation.pk]),
+                    follow=True,
+                )
+
+                self.assertContains(
+                    response,
+                    'Esta reserva ya no se puede cancelar',
+                )
+                self.reservation.refresh_from_db()
+                self.assertEqual(self.reservation.estado, state)
+
+    def test_cancelled_reservation_is_read_only_in_provider_agenda(self):
+        self.reservation.estado = 'Cancelada'
+        self.reservation.save(update_fields=['estado'])
+        self.client.force_login(self.provider_user)
+
+        response = self.client.get(
+            reverse('vista_prestador'),
+            {'section': 'reservas'},
+        )
+
+        self.assertContains(response, 'status-pill rejected')
+        self.assertContains(response, 'Cancelada')
+        self.assertNotContains(response, 'Marcar completada')
+        self.assertNotContains(
+            response,
+            '¿Confirmas que deseas aceptar esta reserva?',
+        )
+        self.client.post(reverse('vista_prestador'), {
+            'action': 'actualizar_reserva',
+            'reserva_id': str(self.reservation.pk),
+            'estado': 'Confirmada',
+        })
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.estado, 'Cancelada')
+
+
 class PrivilegedBookingTests(TestCase):
     def test_booking_rejects_invalid_contact_and_card_fields(self):
         provider_user = User.objects.create_user(

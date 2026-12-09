@@ -24,6 +24,12 @@
             <div><span class="reservation-card-date">▣ {{ item.reservation.fecha|date:"l, j \d\e F" }}</span><span class="reservation-card-time">◷ {{ item.reservation.hora_bloque|time:"H:i" }}</span></div>
             <div class="reservation-card-price">${{ item.service.precio_base|floatformat:0 }}<small>Abono pagado: ${{ item.payment.monto_total|default:"0" }}</small></div>
           </div>
+          {% if item.reservation.estado == 'Pendiente' or item.reservation.estado == 'Confirmada' %}
+            <form method="post" action="{% url 'cancelar_reserva' item.reservation.pk %}" class="inline-form">
+              {% csrf_token %}
+              <button class="booking-prev" type="submit" data-confirm-title="¿Confirmas que deseas cancelar esta reserva?" data-confirm-message="El horario quedará disponible nuevamente y se procesará la devolución simulada de tu abono." data-confirm-label="Sí, cancelar reserva">Cancelar reserva</button>
+            </form>
+          {% endif %}
         </div>
       </article>
     {% empty %}

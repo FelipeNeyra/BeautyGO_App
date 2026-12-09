@@ -26,6 +26,11 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('', home, name='home'),
     path('reservas/', vistas.reservas, name='reservas'),
+    path(
+        'reservas/<int:pk>/cancelar/',
+        vistas.cancelar_reserva,
+        name='cancelar_reserva',
+    ),
     path('favoritos', vistas.favoritos, name='favoritos'),
 
     #Registro y Login

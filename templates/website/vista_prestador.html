@@ -194,9 +194,9 @@
               <span class="provider-eyebrow">Cliente · {{ reservation.cliente_idcliente.nombre|default:reservation.cliente_idcliente.usuario.username }}</span>
               <h3>{% for service in reservation.provider_services %}{{ service.nombre }}{% if not forloop.last %}, {% endif %}{% endfor %}</h3>
               <p>{{ reservation.direccion_visita }}</p>
-              <span class="status-pill {% if reservation.estado == 'Confirmada' or reservation.estado == 'Completada' %}approved{% elif reservation.estado == 'Rechazada' %}rejected{% else %}pending{% endif %}">{{ reservation.estado }}</span>
+              <span class="status-pill {% if reservation.estado == 'Confirmada' or reservation.estado == 'Completada' %}approved{% elif reservation.estado == 'Rechazada' or reservation.estado == 'Cancelada' %}rejected{% else %}pending{% endif %}">{{ reservation.estado }}</span>
             </div>
-            {% if prestador.estado_aprobacion and reservation.estado != 'Rechazada' and reservation.estado != 'Completada' %}
+            {% if prestador.estado_aprobacion and reservation.estado != 'Rechazada' and reservation.estado != 'Completada' and reservation.estado != 'Cancelada' %}
               <form method="post" class="provider-reservation-actions">
                 {% csrf_token %}<input type="hidden" name="action" value="actualizar_reserva"><input type="hidden" name="reserva_id" value="{{ reservation.pk }}">
                 {% if reservation.estado == 'Pendiente' %}<button type="submit" name="estado" value="Confirmada" data-confirm-title="¿Confirmas que deseas aceptar esta reserva?" data-confirm-message="La solicitud del cliente {{ reservation.cliente_idcliente.nombre|default:reservation.cliente_idcliente.usuario.username }} quedará confirmada." data-confirm-label="Sí, aceptar reserva">Confirmar</button>{% endif %}

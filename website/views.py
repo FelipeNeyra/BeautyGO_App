@@ -37,6 +37,7 @@ from django.contrib.auth.views import LoginView, PasswordChangeView
 from django.contrib.messages.views import SuccessMessageMixin
 from django.urls import reverse_lazy
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 from unicodedata import normalize as unicode_normalize
 
 
@@ -702,6 +703,43 @@ def reservas(request):
 
 
 @login_required
+@require_POST
+def cancelar_reserva(request, pk):
+    with transaction.atomic():
+        reservation = get_object_or_404(
+            Reserva.objects.select_for_update(),
+            pk=pk,
+            cliente_idcliente__usuario=request.user,
+        )
+        if reservation.estado not in {'Pendiente', 'Confirmada'}:
+            messages.error(
+                request,
+                'Esta reserva ya no se puede cancelar porque su estado cambió.',
+            )
+            return redirect('reservas')
+
+        reservation.estado = 'Cancelada'
+        reservation.save(update_fields=['estado'])
+
+        payment = Pago.objects.select_for_update().filter(
+            reserva_idreserva=reservation,
+        ).first()
+        if payment:
+            refund_note = ' (devolución sim.)'
+            payment.metodo_pago = (
+                f'{payment.metodo_pago[:45 - len(refund_note)]}{refund_note}'
+            )
+            payment.save(update_fields=['metodo_pago'])
+
+    messages.success(
+        request,
+        'Tu reserva ha sido cancelada correctamente. Se ha procesado la '
+        'devolución simulada de tu abono.',
+    )
+    return redirect('reservas')
+
+
+@login_required
 def favoritos(request):
     client_profile = getattr(request.user, 'perfil_cliente', None)
     if client_profile is None:
@@ -1061,6 +1099,14 @@ def vista_prestador(request):
                     ).distinct(),
                     pk=int(reservation_id),
                 )
+                if reservation.estado == 'Cancelada':
+                    messages.error(
+                        request,
+                        'No se puede actualizar una reserva cancelada.',
+                    )
+                    return redirect(
+                        f"{reverse_lazy('vista_prestador')}?section=reservas"
+                    )
                 if status == 'Completada':
                     if timezone.now() <= reservation.hora_bloque:
                         messages.error(
