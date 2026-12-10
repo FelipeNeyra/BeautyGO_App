@@ -127,6 +127,8 @@ El archivo `configuracion_entorno.py` está excluido de Git. Copias con los valo
    Debe haberse creado un esquema nuevo en la base de datos MySQL Client por medio de la terminal CLI de usuario o mediante la herramienta gráfica MySQL Workbench. El esquema debe tener el mismo nombre que el valor establecido para `DB_NAME`.
 3. Para comprobar la correcta migración de cambios y conexión efectiva con el esquema de base de datos, ejecutar el siguiente comando de arranque:
 
+   Para usar el almacenamiento de imágenes y documentos en Backblaze B2, define antes de iniciar Django las variables `B2_MEDIA_ACCESS_KEY_ID`, `B2_MEDIA_SECRET_ACCESS_KEY`, `B2_IMG_BUCKET_NAME` y `B2_DOCS_BUCKET_NAME`. El archivo `configuracion_entorno.py` se carga únicamente al ejecutar `ejecutar_respaldo.py`; no configura `runserver`. Si faltan credenciales o el nombre del bucket, los archivos se guardan localmente.
+
    ```cmd
    python manage.py runserver
    ```

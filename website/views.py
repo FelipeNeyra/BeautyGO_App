@@ -207,7 +207,12 @@ def _service_display_image(service, category, index=0):
     return _service_image(category, index)
 
 
-def _filtered_services(request, services_queryset=None, favorite_ids=None):
+def _filtered_services(
+    request,
+    services_queryset=None,
+    favorite_ids=None,
+    include_inactive=False,
+):
     query = request.GET.get('q', '').strip().lower()
     category = request.GET.get('categoria', '').strip().lower()
     ordering = request.GET.get('orden', 'nombre').strip().lower()
@@ -231,6 +236,10 @@ def _filtered_services(request, services_queryset=None, favorite_ids=None):
         prestador_idprestador__estado_aprobacion=True,
         prestador_idprestador__usuario__isnull=False,
     )
+    if not include_inactive:
+        database_services = database_services.filter(
+            prestador_idprestador__activo=True,
+        )
     if provider_id.isdigit():
         database_services = database_services.filter(
             prestador_idprestador_id=int(provider_id),
@@ -450,6 +459,7 @@ def home(request):
         'service_rating_max': service_rating_max,
         'service_providers': Prestador.objects.filter(
             estado_aprobacion=True,
+            activo=True,
             usuario__isnull=False,
             servicios__isnull=False,
         ).select_related('usuario').distinct().order_by(
@@ -469,6 +479,7 @@ def detalle_servicio(request, pk):
         ),
         pk=pk,
         prestador_idprestador__estado_aprobacion=True,
+        prestador_idprestador__activo=True,
     )
     provider = service.prestador_idprestador
     return render(request, 'website/detalle_servicio.html', {
@@ -579,6 +590,7 @@ def reservas(request):
             Servicio,
             pk=service_id,
             prestador_idprestador__estado_aprobacion=True,
+            prestador_idprestador__activo=True,
         )
         try:
             reservation_date = datetime.strptime(selected_date, '%Y-%m-%d').date()
@@ -610,6 +622,12 @@ def reservas(request):
             provider = Prestador.objects.select_for_update().get(
                 pk=service.prestador_idprestador_id,
             )
+            if not provider.activo or provider.estado_aprobacion is not True:
+                messages.error(
+                    request,
+                    'Este prestador ya no está disponible para nuevas reservas.',
+                )
+                return redirect('home')
             candidate_end = reservation_datetime + timedelta(
                 minutes=service.duracion,
             )
@@ -807,6 +825,7 @@ def _update_service_favorite(request, client_profile, remove=False):
     service = Servicio.objects.filter(
         pk=int(service_id),
         prestador_idprestador__estado_aprobacion=True,
+        prestador_idprestador__activo=True,
     ).first()
     if service is None:
         messages.error(request, 'El servicio seleccionado ya no está disponible.')
@@ -918,6 +937,13 @@ def vista_solicitud_prestadores(request):
     if hasattr(request.user, 'perfil_prestador'):
         prestador = request.user.perfil_prestador
 
+        if not prestador.activo:
+            messages.info(
+                request,
+                'Tu perfil de prestador está desactivado. Contacta a '
+                'administración si necesitas reactivarlo.',
+            )
+            return redirect('home')
         if prestador.estado_aprobacion is None:
             messages.info(
                 request,
@@ -972,6 +998,13 @@ def vista_prestador(request):
     prestador = getattr(request.user, 'perfil_prestador', None)
     if prestador is None:
         raise PermissionDenied
+    if not prestador.activo:
+        messages.error(
+            request,
+            'Tu perfil de prestador está desactivado. Contacta a '
+            'administración si necesitas reactivarlo.',
+        )
+        return redirect('home')
 
     section = request.GET.get('section', 'servicios')
     if section not in {'servicios', 'reservas', 'suscripcion'}:
@@ -1315,25 +1348,34 @@ def vista_administrador(request):
         usuario__isnull=False,
     )
     pending_requests = providers.filter(
+        activo=True,
         estado_aprobacion__isnull=True,
     ).order_by('usuario__date_joined', 'pk')
     approved_providers = providers.filter(
+        activo=True,
         estado_aprobacion=True,
     ).order_by('usuario__first_name', 'usuario__last_name', 'pk')
     rejected_requests = providers.filter(
+        activo=True,
         estado_aprobacion=False,
+    ).order_by('usuario__first_name', 'usuario__last_name', 'pk')
+    deactivated_providers = providers.filter(
+        activo=False,
     ).order_by('usuario__first_name', 'usuario__last_name', 'pk')
 
     section = request.GET.get('section', 'solicitudes')
     if section not in {'solicitudes', 'suscripciones', 'liquidaciones'}:
         section = 'solicitudes'
     request_status = request.GET.get('estado_solicitud', 'pendientes')
-    if request_status not in {'pendientes', 'aprobadas', 'rechazadas'}:
+    if request_status not in {
+        'pendientes', 'aprobadas', 'rechazadas', 'desactivados',
+    }:
         request_status = 'pendientes'
     request_status_lists = {
         'pendientes': pending_requests,
         'aprobadas': approved_providers,
         'rechazadas': rejected_requests,
+        'desactivados': deactivated_providers,
     }
     filtered_requests = request_status_lists[request_status]
 
@@ -1399,6 +1441,7 @@ def vista_administrador(request):
         for subscription in all_subscriptions.filter(
             periodo=selected_subscription_month,
             prestador__estado_aprobacion=True,
+            prestador__activo=True,
         )
     }
     subscription_rows = []
@@ -1454,7 +1497,7 @@ def vista_administrador(request):
             search_filter |= Q(idliquidacion=int(liquidation_query))
         liquidation_queryset = liquidation_queryset.filter(search_filter)
     filtered_liquidation_services = (
-        _filtered_services(request)
+        _filtered_services(request, include_inactive=True)
         if section == 'liquidaciones' else []
     )
     filtered_liquidation_provider_ids = {
@@ -1499,6 +1542,7 @@ def vista_administrador(request):
         'pending_requests': pending_requests,
         'approved_providers': approved_providers,
         'rejected_requests': rejected_requests,
+        'deactivated_providers': deactivated_providers,
         'selected_provider': selected_provider,
         'request_status': request_status,
         'filtered_requests': provider_list,
@@ -1510,6 +1554,7 @@ def vista_administrador(request):
         'pending_request_count': pending_requests.count(),
         'approved_provider_count': approved_providers.count(),
         'rejected_request_count': rejected_requests.count(),
+        'deactivated_provider_count': deactivated_providers.count(),
         'subscription_rows': subscription_rows,
         'pending_subscription_count': pending_subscriptions,
         'paid_subscription_total': _format_clp(paid_subscription_total),
@@ -1626,6 +1671,50 @@ def vista_aprobar_rechazar_solicitud(request, pk):
 
     messages.success(request, 'El estado de la solicitud fue actualizado.')
     return redirect(f"{reverse_lazy('vista_administrador')}?section=solicitudes&prestador={pk}")
+
+
+@admin_required
+@require_POST
+def vista_actualizar_estado_prestador(request, pk):
+    estado_activo = request.POST.get('activo')
+    if estado_activo not in {'True', 'False'}:
+        messages.error(request, 'El estado del prestador no es válido.')
+        return redirect('vista_administrador')
+
+    activo = estado_activo == 'True'
+    with transaction.atomic():
+        prestador = get_object_or_404(
+            Prestador.objects.select_for_update(),
+            pk=pk,
+        )
+        if prestador.activo == activo:
+            messages.info(
+                request,
+                'El perfil del prestador ya tiene ese estado.',
+            )
+        else:
+            prestador.activo = activo
+            prestador.save(update_fields=['activo'])
+            if activo:
+                messages.success(request, 'El perfil del prestador fue reactivado.')
+            else:
+                messages.success(
+                    request,
+                    'El perfil fue desactivado; sus datos e historial se conservaron.',
+                )
+
+    if activo:
+        request_status = (
+            'aprobadas' if prestador.estado_aprobacion is True
+            else 'pendientes' if prestador.estado_aprobacion is None
+            else 'rechazadas'
+        )
+    else:
+        request_status = 'desactivados'
+    return redirect(
+        f"{reverse_lazy('vista_administrador')}?section=solicitudes"
+        f"&estado_solicitud={request_status}&prestador={pk}"
+    )
 
 
 @admin_required

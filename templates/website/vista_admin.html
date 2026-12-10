@@ -24,17 +24,18 @@
         <a href="{% url 'vista_administrador' %}?section=solicitudes&estado_solicitud=pendientes" class="{% if request_status == 'pendientes' %}active{% endif %}">Pendientes <b>{{ pending_request_count }}</b></a>
         <a href="{% url 'vista_administrador' %}?section=solicitudes&estado_solicitud=aprobadas" class="{% if request_status == 'aprobadas' %}active{% endif %}">Aprobadas <b>{{ approved_provider_count }}</b></a>
         <a href="{% url 'vista_administrador' %}?section=solicitudes&estado_solicitud=rechazadas" class="{% if request_status == 'rechazadas' %}active{% endif %}">Rechazadas <b>{{ rejected_request_count }}</b></a>
+        <a href="{% url 'vista_administrador' %}?section=solicitudes&estado_solicitud=desactivados" class="{% if request_status == 'desactivados' %}active{% endif %}">Desactivados <b>{{ deactivated_provider_count }}</b></a>
       </div>
       <div class="admin-sidebar-title">
-        <h2>{% if request_status == 'pendientes' %}Pendientes{% elif request_status == 'aprobadas' %}Aprobadas{% else %}Rechazadas{% endif %}</h2>
-        {% if request_status == 'pendientes' %}<span>{{ pending_request_count }}</span>{% elif request_status == 'aprobadas' %}<span>{{ approved_provider_count }}</span>{% else %}<span>{{ rejected_request_count }}</span>{% endif %}
+        <h2>{% if request_status == 'pendientes' %}Pendientes{% elif request_status == 'aprobadas' %}Aprobadas{% elif request_status == 'rechazadas' %}Rechazadas{% else %}Desactivados{% endif %}</h2>
+        {% if request_status == 'pendientes' %}<span>{{ pending_request_count }}</span>{% elif request_status == 'aprobadas' %}<span>{{ approved_provider_count }}</span>{% elif request_status == 'rechazadas' %}<span>{{ rejected_request_count }}</span>{% else %}<span>{{ deactivated_provider_count }}</span>{% endif %}
       </div>
       <div class="admin-request-list">
         {% for provider in filtered_requests %}
           <a class="admin-request-card {% if selected_provider.pk == provider.pk %}selected{% endif %}" href="{% url 'vista_administrador' %}?section=solicitudes&estado_solicitud={{ request_status }}&prestador={{ provider.pk }}">
             <span class="admin-request-card-top">
               <strong>{{ provider.usuario.get_full_name|default:provider.usuario.username }}</strong>
-              {% if provider.estado_aprobacion is None %}<i class="status-pill pending">Pendiente</i>{% elif provider.estado_aprobacion %}<i class="status-pill approved">Aprobada</i>{% else %}<i class="status-pill rejected">Rechazada</i>{% endif %}
+              {% if not provider.activo %}<i class="status-pill rejected">Desactivado</i>{% elif provider.estado_aprobacion is None %}<i class="status-pill pending">Pendiente</i>{% elif provider.estado_aprobacion %}<i class="status-pill approved">Aprobada</i>{% else %}<i class="status-pill rejected">Rechazada</i>{% endif %}
             </span>
             <span>{{ provider.servicios_ofrecidos|join:", "|default:provider.especialidad }}</span>
             <small>{{ provider.usuario.date_joined|date:"j M Y" }}</small>
@@ -122,7 +123,9 @@
               <p>{{ selected_provider.servicios_ofrecidos|join:", "|default:selected_provider.especialidad }} · {{ selected_provider.radio_cobertura }}</p>
             </div>
             <div class="admin-provider-actions">
-              {% if selected_provider.estado_aprobacion is None %}
+              {% if not selected_provider.activo %}
+                <span class="status-pill rejected">Desactivado</span>
+              {% elif selected_provider.estado_aprobacion is None %}
                 <span class="status-pill pending">Revisión pendiente</span>
                 <form method="post" action="{% url 'estado_solicitud' selected_provider.pk %}">
                   {% csrf_token %}
@@ -134,6 +137,14 @@
               {% else %}
                 <span class="status-pill rejected">Rechazada</span>
               {% endif %}
+              <form method="post" action="{% url 'estado_activo_prestador' selected_provider.pk %}">
+                {% csrf_token %}
+                {% if selected_provider.activo %}
+                  <button class="admin-action-button reject" type="submit" name="activo" value="False" data-confirm-title="¿Confirmas que deseas desactivar este prestador?" data-confirm-message="El perfil y sus servicios dejarán de estar disponibles, y el prestador no podrá operar en su panel. Se conservarán la cuenta, los documentos y el historial, y podrás reactivarlo después." data-confirm-label="Sí, desactivar prestador">Desactivar prestador</button>
+                {% else %}
+                  <button class="admin-action-button approve" type="submit" name="activo" value="True" data-confirm-title="¿Confirmas que deseas reactivar este prestador?" data-confirm-message="El perfil volverá a estar disponible según su estado de aprobación actual. Se conservarán sus servicios y su historial." data-confirm-label="Sí, reactivar prestador">Reactivar prestador</button>
+                {% endif %}
+              </form>
             </div>
           </header>
 

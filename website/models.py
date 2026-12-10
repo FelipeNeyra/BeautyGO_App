@@ -68,6 +68,7 @@ class Prestador(models.Model):
         blank=True,
     )
     estado_aprobacion = models.BooleanField(null=True, blank=True)
+    activo = models.BooleanField(default=True)
     nivel_acceso = models.CharField(
             max_length=10,
             default='prestador'

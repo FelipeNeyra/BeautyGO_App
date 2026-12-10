@@ -66,6 +66,11 @@ urlpatterns = [
         name='descargar_documento_prestador',
     ),
     path('administración/<int:pk>/estado/', vistas.vista_aprobar_rechazar_solicitud, name='estado_solicitud'),
+    path(
+        'administración/<int:pk>/estado-activo/',
+        vistas.vista_actualizar_estado_prestador,
+        name='estado_activo_prestador',
+    ),
     path('administración/<int:pk>/suscripcion/', vistas.vista_actualizar_suscripcion, name='actualizar_suscripcion'),
 
 ]

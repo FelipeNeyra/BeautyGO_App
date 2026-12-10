@@ -488,6 +488,87 @@ class AdminDashboardTests(TestCase):
         self.assertTrue(self.provider.estado_aprobacion)
         self.assertEqual(response.status_code, 302)
 
+    def test_admin_can_deactivate_and_reactivate_approved_provider(self):
+        self.provider.estado_aprobacion = True
+        self.provider.save(update_fields=['estado_aprobacion'])
+        service = Servicio.objects.create(
+            idservicio=987654,
+            nombre='Corte de prueba',
+            duracion=45,
+            precio_base=20000,
+            prestador_idprestador=self.provider,
+        )
+        self.client.force_login(self.admin_user)
+
+        approved_dashboard = self.client.get(
+            reverse('vista_administrador'),
+            {
+                'section': 'solicitudes',
+                'estado_solicitud': 'aprobadas',
+                'prestador': self.provider.pk,
+            },
+        )
+        self.assertContains(approved_dashboard, 'Desactivar prestador')
+        self.assertContains(
+            approved_dashboard,
+            'data-confirm-title="¿Confirmas que deseas desactivar este prestador?"',
+        )
+
+        deactivation = self.client.post(
+            reverse('estado_activo_prestador', args=[self.provider.pk]),
+            {'activo': 'False'},
+        )
+
+        self.assertIn('estado_solicitud=desactivados', deactivation['Location'])
+        self.provider.refresh_from_db()
+        self.assertFalse(self.provider.activo)
+        self.assertTrue(Servicio.objects.filter(pk=service.pk).exists())
+        self.assertTrue(User.objects.filter(pk=self.provider_user.pk).exists())
+
+        deactivated_dashboard = self.client.get(
+            reverse('vista_administrador'),
+            {
+                'section': 'solicitudes',
+                'estado_solicitud': 'desactivados',
+                'prestador': self.provider.pk,
+            },
+        )
+        self.assertContains(deactivated_dashboard, 'Reactivar prestador')
+        self.assertNotContains(
+            self.client.get(reverse('home')),
+            service.nombre,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse('detalle_servicio', args=[service.pk]),
+            ).status_code,
+            404,
+        )
+        self.client.force_login(self.provider_user)
+        provider_dashboard = self.client.get(reverse('vista_prestador'))
+        self.assertRedirects(
+            provider_dashboard,
+            reverse('home'),
+            fetch_redirect_response=False,
+        )
+        self.client.force_login(self.admin_user)
+
+        reactivation = self.client.post(
+            reverse('estado_activo_prestador', args=[self.provider.pk]),
+            {'activo': 'True'},
+        )
+
+        self.assertIn('estado_solicitud=aprobadas', reactivation['Location'])
+        self.provider.refresh_from_db()
+        self.assertTrue(self.provider.activo)
+        self.assertTrue(Servicio.objects.filter(pk=service.pk).exists())
+        self.assertEqual(
+            self.client.get(
+                reverse('detalle_servicio', args=[service.pk]),
+            ).status_code,
+            200,
+        )
+
     def test_admin_can_preview_provider_identity_and_pdf_certification(self):
         uploaded_files = provider_application_files()
         identity_bytes = uploaded_files['cedula_identificacion'].read()

@@ -42,7 +42,7 @@ B2_MEDIA_SECRET_ACCESS_KEY = os.environ.get('B2_MEDIA_SECRET_ACCESS_KEY')
 # - Bucket de Respaldo de BDD
 B2_BUCKET_NAME = os.environ.get('B2_BUCKET_NAME')
 
-# - Bucket de Documentos 
+# - Bucket de Imágenes
 B2_IMG_BUCKET_NAME = os.environ.get('B2_IMG_BUCKET_NAME')
 
 # - Bucket de Documentos 
@@ -51,6 +51,16 @@ B2_DOCS_BUCKET_NAME = os.environ.get('B2_DOCS_BUCKET_NAME')
 # - Región y Endpoint
 B2_REGION_NAME = os.environ.get('B2_REGION_NAME', 'eu-central-003')
 B2_ENDPOINT_URL = f'https://s3.{B2_REGION_NAME}.backblazeb2.com'
+USE_B2_MEDIA_STORAGE = all((
+    B2_MEDIA_ACCESS_KEY_ID,
+    B2_MEDIA_SECRET_ACCESS_KEY,
+    B2_IMG_BUCKET_NAME,
+)) and 'test' not in sys.argv
+USE_B2_DOCS_STORAGE = all((
+    B2_MEDIA_ACCESS_KEY_ID,
+    B2_MEDIA_SECRET_ACCESS_KEY,
+    B2_DOCS_BUCKET_NAME,
+)) and 'test' not in sys.argv
 
 # Correo o fingerprint de la clave pública GPG usada por django-dbbackup.
 DBBACKUP_GPG_RECIPIENT = os.environ.get('DBBACKUP_GPG_RECIPIENT')
@@ -64,26 +74,34 @@ DBBACKUP_GPG_ALWAYS_TRUST = os.environ.get(
 STORAGES = {
     #1. Almacenamiento para modelos e imágenes (Imágenes públicas de la web)
     "default": {
-        "BACKEND": "storages.backends.s3.S3Storage",
-        "OPTIONS": {
-            "access_key": B2_MEDIA_ACCESS_KEY_ID,
-            "secret_key": B2_MEDIA_SECRET_ACCESS_KEY,
-            "bucket_name": B2_IMG_BUCKET_NAME,
-            "region_name": B2_REGION_NAME,
-            "endpoint_url": B2_ENDPOINT_URL,
-            "default_acl": None,
-            "querystring_auth": True,  
-            "client_config": Config(
-                request_checksum_calculation="when_required",
-                response_checksum_validation="when_required",
-            ),
-        },
+        "BACKEND": (
+            "storages.backends.s3.S3Storage"
+            if USE_B2_MEDIA_STORAGE
+            else "django.core.files.storage.FileSystemStorage"
+        ),
+        "OPTIONS": (
+            {
+                "access_key": B2_MEDIA_ACCESS_KEY_ID,
+                "secret_key": B2_MEDIA_SECRET_ACCESS_KEY,
+                "bucket_name": B2_IMG_BUCKET_NAME,
+                "region_name": B2_REGION_NAME,
+                "endpoint_url": B2_ENDPOINT_URL,
+                "default_acl": None,
+                "querystring_auth": True,
+                "client_config": Config(
+                    request_checksum_calculation="when_required",
+                    response_checksum_validation="when_required",
+                ),
+            }
+            if USE_B2_MEDIA_STORAGE
+            else {"location": BASE_DIR / "media" / "imagenes"}
+        ),
     },
     # 2. Almacenamiento para Documentos (Word y PDF privados)
     "private_docs": {
         "BACKEND": (
             "storages.backends.s3.S3Storage"
-            if B2_MEDIA_ACCESS_KEY_ID and B2_MEDIA_SECRET_ACCESS_KEY and 'test' not in sys.argv
+            if USE_B2_DOCS_STORAGE
             else "django.core.files.storage.FileSystemStorage"
         ),
         "OPTIONS": (
@@ -101,7 +119,7 @@ STORAGES = {
                     response_checksum_validation="when_required",
                 ),
             }
-            if B2_MEDIA_ACCESS_KEY_ID and B2_MEDIA_SECRET_ACCESS_KEY and 'test' not in sys.argv
+            if USE_B2_DOCS_STORAGE
             else {"location": BASE_DIR / "media" / "documentos"}
         ),
     },
