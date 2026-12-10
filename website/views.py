@@ -30,6 +30,13 @@ from .models import (
     ServicioFavorito,
     SuscripcionPrestador,
 )
+from .notificaciones import (
+    notificar_bienvenida,
+    notificar_cambio_estado_reserva,
+    notificar_postulacion_kyc,
+    notificar_reserva_creada,
+    notificar_suscripcion_pagada,
+)
 
 from django.contrib import messages
 
@@ -661,6 +668,9 @@ def reservas(request):
                 metodo_pago='Simulación Webpay aprobada',
                 reserva_idreserva=reservation,
             )
+            transaction.on_commit(
+                lambda: notificar_reserva_creada(reservation),
+            )
         return redirect(f'/?reserva=confirmada&id={reservation.idreserva}')
 
     cliente = getattr(request.user, 'perfil_cliente', None)
@@ -731,6 +741,7 @@ def cancelar_reserva(request, pk):
             )
             payment.save(update_fields=['metodo_pago'])
 
+    notificar_cambio_estado_reserva(reservation)
     messages.success(
         request,
         'Tu reserva ha sido cancelada correctamente. Se ha procesado la '
@@ -833,6 +844,7 @@ def vista_registro(request):
                 cliente.usuario = user
                 cliente.correo = user.email
                 cliente.save()
+                transaction.on_commit(lambda: notificar_bienvenida(user))
             login(request, user)
             return redirect('home')
 
@@ -1019,6 +1031,7 @@ def vista_prestador(request):
                     'fecha_pago',
                     'registrado_por',
                 ])
+                notificar_suscripcion_pagada(subscription)
                 messages.success(
                     request,
                     'Pago simulado correctamente. Tu suscripción está al día.',
@@ -1179,6 +1192,7 @@ def vista_prestador(request):
                     reservation.estado = status
                     reservation.save(update_fields=['estado'])
                     messages.success(request, 'El estado de la reserva fue actualizado.')
+                notificar_cambio_estado_reserva(reservation)
             return redirect(f"{reverse_lazy('vista_prestador')}?section=reservas")
         else:
             messages.error(request, 'La acción solicitada no es válida.')
@@ -1608,6 +1622,7 @@ def vista_aprobar_rechazar_solicitud(request, pk):
     solicitud = get_object_or_404(Prestador, pk=pk)
     solicitud.estado_aprobacion = estado == 'True'
     solicitud.save(update_fields=['estado_aprobacion'])
+    notificar_postulacion_kyc(solicitud)
 
     messages.success(request, 'El estado de la solicitud fue actualizado.')
     return redirect(f"{reverse_lazy('vista_administrador')}?section=solicitudes&prestador={pk}")
@@ -1646,6 +1661,7 @@ def vista_actualizar_suscripcion(request, pk):
         periodo=periodo,
         defaults={'monto': MONTHLY_SUBSCRIPTION_PRICE},
     )
+    was_paid = subscription.estado == SuscripcionPrestador.PAGADA
     subscription.estado = estado
     subscription.monto = MONTHLY_SUBSCRIPTION_PRICE
     subscription.fecha_pago = (
@@ -1658,6 +1674,8 @@ def vista_actualizar_suscripcion(request, pk):
         'fecha_pago',
         'registrado_por',
     ])
+    if estado == SuscripcionPrestador.PAGADA and not was_paid:
+        notificar_suscripcion_pagada(subscription)
 
     messages.success(
         request,

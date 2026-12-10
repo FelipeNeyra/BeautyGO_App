@@ -24,9 +24,36 @@ from .models import (
     ServicioHasLiquidacion,
     SuscripcionPrestador,
 )
+from .notificaciones import enviar_correo_seguro
 
 
 User = get_user_model()
+
+
+class EnviarCorreoSeguroTests(SimpleTestCase):
+    @patch('website.notificaciones.send_mail')
+    def test_missing_recipient_does_not_send_email(self, send_mail_mock):
+        enviar_correo_seguro('', 'Asunto', 'Mensaje')
+
+        send_mail_mock.assert_not_called()
+
+    @patch('builtins.print')
+    @patch('website.notificaciones.send_mail', side_effect=OSError('SMTP caído'))
+    def test_email_failure_is_reported_without_propagating(
+        self,
+        send_mail_mock,
+        print_mock,
+    ):
+        enviar_correo_seguro(
+            'cliente@example.com',
+            'Asunto',
+            'Mensaje',
+        )
+
+        send_mail_mock.assert_called_once()
+        print_mock.assert_called_once_with(
+            'Error enviando correo: SMTP caído',
+        )
 
 
 def provider_application_files():
