@@ -50,7 +50,7 @@
                     data-rating-option
                     data-rating-value="{{ rating_value }}"
                     tabindex="{% if forloop.first %}0{% else %}-1{% endif %}"
-                  ><span aria-hidden="true">★</span></button>
+                  ><span aria-hidden="true"></span></button>
                 {% endfor %}
               </div>
               <label for="{{ item.rating_form.comentario.id_for_label }}">Comentario público (opcional)</label>

@@ -430,17 +430,17 @@
 }
 
 .service-rating{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:var(--ink);font-size:9px}
-.service-rating-stars{display:inline-block;background:linear-gradient(90deg,#e7a63b var(--rating-fill),#ded6d3 var(--rating-fill));background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;letter-spacing:1px;font-size:12px;line-height:1}
+.service-rating-stars{display:inline-block;background:linear-gradient(90deg,var(--rose) var(--rating-fill),#ded6d3 var(--rating-fill));background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;letter-spacing:1px;font-size:12px;line-height:1}
 .service-rating strong{font-size:9px}
 .service-rating small{color:var(--muted);font-size:8px}
 .service-rating-empty{color:var(--muted);font-size:8px;font-weight:500}
 .service-rating-form{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .service-rating-form-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;color:var(--ink);font-size:10px;font-weight:700}
 .service-rating-options{display:flex;align-items:center;width:max-content}
-.service-rating-option{display:grid;place-items:center;width:14px;height:28px;overflow:hidden;border:0;background:transparent;color:#ded6d3;padding:0;line-height:1}
-.service-rating-option>span{display:block;width:28px;font-size:25px;text-align:left}
-.service-rating-option.is-right-half>span{transform:translateX(-14px)}
-.service-rating-option.is-selected{color:#e7a63b}
+.service-rating-option{position:relative;display:block;width:14px;height:28px;overflow:hidden;border:0;background:transparent;color:#ded6d3;padding:0;line-height:1}
+.service-rating-option>span{position:absolute;top:0;left:0;display:block;width:28px;height:28px;background:currentColor;clip-path:polygon(50% 4%,61% 37%,96% 37%,67% 58%,78% 92%,50% 72%,22% 92%,33% 58%,4% 37%,39% 37%)}
+.service-rating-option.is-right-half>span{left:-14px}
+.service-rating-option.is-selected{color:var(--rose)}
 .service-rating-option:focus-visible{outline:2px solid var(--rose);outline-offset:1px}
 .service-rating-value{color:var(--muted);font-size:9px}
 .service-rating-form label{display:block;margin:10px 0 5px;color:var(--muted);font-size:9px;font-weight:700}
