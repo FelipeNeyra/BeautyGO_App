@@ -1,6 +1,13 @@
+from decimal import Decimal
+
 from django.db import models
 from django.conf import settings
 from django.core.files.storage import storages
+from django.core.validators import (
+    MaxValueValidator,
+    MinValueValidator,
+    StepValueValidator,
+)
 from django.utils.text import slugify
 from django.contrib.auth.models import User
 
@@ -258,6 +265,56 @@ class Servicio(models.Model):
 
     class Meta:
         db_table = 'servicio'
+
+
+class CalificacionServicio(models.Model):
+    reserva = models.ForeignKey(
+        Reserva,
+        on_delete=models.CASCADE,
+        related_name='calificaciones',
+    )
+    servicio = models.ForeignKey(
+        Servicio,
+        on_delete=models.CASCADE,
+        related_name='calificaciones',
+    )
+    puntuacion = models.DecimalField(
+        max_digits=2,
+        decimal_places=1,
+        validators=[
+            MinValueValidator(
+                Decimal('0.5'),
+                message='La calificación mínima es de 0,5 estrellas.',
+            ),
+            MaxValueValidator(
+                Decimal('5.0'),
+                message='La calificación máxima es de 5 estrellas.',
+            ),
+            StepValueValidator(
+                Decimal('0.5'),
+                message='Selecciona incrementos de media estrella.',
+            ),
+        ],
+    )
+    comentario = models.TextField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'calificacion_servicio'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['reserva', 'servicio'],
+                name='unique_calificacion_reserva_servicio',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(puntuacion__gte=Decimal('0.5'))
+                    & models.Q(puntuacion__lte=Decimal('5.0'))
+                ),
+                name='calificacion_servicio_rango_valido',
+            ),
+        ]
 
 
 class ServicioFavorito(models.Model):

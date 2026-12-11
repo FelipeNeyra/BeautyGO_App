@@ -27,6 +27,11 @@ urlpatterns = [
     path('', home, name='home'),
     path('reservas/', vistas.reservas, name='reservas'),
     path(
+        'reservas/<int:pk>/calificar/',
+        vistas.calificar_servicio,
+        name='calificar_servicio',
+    ),
+    path(
         'reservas/<int:pk>/cancelar/',
         vistas.cancelar_reserva,
         name='cancelar_reserva',

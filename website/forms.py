@@ -1,7 +1,7 @@
 import re
 
 from django import forms
-from .models import Cliente, Prestador, Servicio
+from .models import CalificacionServicio, Cliente, Prestador, Servicio
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth import get_user_model
 import magic
@@ -467,3 +467,20 @@ class ServicioForm(forms.ModelForm):
         if not descripcion:
             raise forms.ValidationError('Ingresa una descripción del servicio.')
         return descripcion
+
+
+class CalificacionServicioForm(forms.ModelForm):
+    class Meta:
+        model = CalificacionServicio
+        fields = ['puntuacion', 'comentario']
+        widgets = {
+            'puntuacion': forms.HiddenInput(),
+            'comentario': forms.Textarea(attrs={
+                'rows': 3,
+                'maxlength': 500,
+                'placeholder': '¿Cómo fue tu experiencia? (opcional)',
+            }),
+        }
+
+    def clean_comentario(self):
+        return self.cleaned_data['comentario'].strip()

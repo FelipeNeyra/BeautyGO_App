@@ -54,10 +54,10 @@
           <div class="service-range-card" data-range-card>
             <div class="service-range-heading"><span>Rango de calificación</span><strong><span data-range-min-label></span> — <span data-range-max-label></span> ★</strong></div>
             <div class="service-range-control" style="--range-start: 0%; --range-end: 100%">
-              <input aria-label="Calificación mínima" type="range" name="calificacion_min" min="1" max="5" step="0.1" value="{{ service_rating_min }}" data-range-min data-range-decimal>
+              <input aria-label="Calificación mínima" type="range" name="calificacion_min" min="0" max="5" step="0.1" value="{{ service_rating_min }}" data-range-min data-range-decimal>
               <input aria-label="Calificación máxima" type="range" name="calificacion_max" min="1" max="5" step="0.1" value="{{ service_rating_max }}" data-range-max data-range-decimal>
             </div>
-            <div class="service-range-limits"><span>1,0</span><span>5,0</span></div>
+            <div class="service-range-limits"><span>0,0</span><span>5,0</span></div>
           </div>
           <label class="service-filter-select">Prestador
             <select name="prestador">
@@ -94,7 +94,17 @@
           {% endif %}
         </div>
         <div class="card-body">
-          <div class="card-meta"><span>{{ service.category }}</span><span>★ {{ service.rating }}</span></div>
+          <div class="card-meta">
+            <span>{{ service.category }}</span>
+            <span class="service-rating" aria-label="{% if service.rating_value is not None %}Calificación {{ service.rating }} de 5, {{ service.rating_count }} valoraciones{% else %}Sin valoraciones{% endif %}">
+              {% if service.rating_value is not None %}
+                <span class="service-rating-stars" aria-hidden="true" style="--rating-fill: {{ service.rating_percent }}%">★★★★★</span>
+                <strong>{{ service.rating }}</strong><small>({{ service.rating_count }})</small>
+              {% else %}
+                <span class="service-rating-empty">Sin valoraciones</span>
+              {% endif %}
+            </span>
+          </div>
           <h3>{{ service.name }}</h3><p>{{ service.provider }} · {{ service.duration }}</p>{% if service.description %}<p class="service-description">{{ service.description }}</p>{% endif %}
           <div class="card-info"><span>◷ {{ service.time }}</span><span>{{ service.distance }}</span></div>
           <div class="card-bottom"><span>Desde <strong>{{ service.price }}</strong></span>{% if service.id %}<a href="{% url 'detalle_servicio' service.id %}">Ver detalles</a>

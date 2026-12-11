@@ -22,6 +22,33 @@
         <p>{{ provider.especialidad }} · Prestador aprobado</p>
       </section>
 
+      <section class="service-review-section" aria-labelledby="service-review-title">
+        <div class="service-review-heading">
+          <div><span class="eyebrow">Opiniones</span><h2 id="service-review-title">Valoraciones de clientes</h2></div>
+          {% if rating_summary.count %}
+            <div class="service-review-average">
+              <span class="service-rating-stars" aria-hidden="true" style="--rating-fill: {{ rating_summary.percent }}%">★★★★★</span>
+              <strong>{{ rating_summary.average_display }}</strong>
+              <small>{{ rating_summary.count }} valoración{% if rating_summary.count != 1 %}es{% endif %}</small>
+            </div>
+          {% endif %}
+        </div>
+        {% if rating_reviews %}
+          <ul class="service-review-list">
+            {% for review in rating_reviews %}
+              <li>
+                <div><strong>{{ review.puntuacion|floatformat:1 }} / 5</strong><time datetime="{{ review.created_at|date:'c' }}">{{ review.created_at|date:"j M Y" }}</time></div>
+                <p>{{ review.comentario }}</p>
+              </li>
+            {% endfor %}
+          </ul>
+        {% elif rating_summary.count %}
+          <p class="service-review-empty">Aún no hay comentarios escritos para este servicio.</p>
+        {% else %}
+          <p class="service-review-empty">Este servicio aún no tiene valoraciones.</p>
+        {% endif %}
+      </section>
+
       <div class="service-detail-actions">
         {% if user.is_authenticated and user.perfil_prestador == provider %}
           <a class="cta-button" href="{% url 'vista_prestador' %}?section=servicios&editar={{ service.pk }}">Editar servicio</a>
@@ -46,6 +73,18 @@
   .service-detail-provider { padding: 20px; border-radius: 15px; background: #a5dea8; color: #38232f; }
   .service-detail-provider h2 { margin: 7px 0 4px; font: 500 24px "Playfair Display", serif; }
   .service-detail-provider p { margin: 0; }
+  .service-review-section { margin-top: 20px; padding: 20px; border: 1px solid #e9e2e1; border-radius: 15px; background: #fff; }
+  .service-review-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  .service-review-heading h2 { margin: 5px 0 0; color: #38232f; font: 500 19px "Playfair Display", serif; }
+  .service-review-average { display: grid; justify-items: end; gap: 3px; white-space: nowrap; }
+  .service-review-average strong { font-size: 15px; }
+  .service-review-average small,.service-review-empty { color: #8d8081; font-size: 10px; }
+  .service-review-list { display: grid; gap: 12px; margin: 15px 0 0; padding: 0; list-style: none; }
+  .service-review-list li { padding-top: 12px; border-top: 1px solid #e9e2e1; }
+  .service-review-list li>div { display: flex; justify-content: space-between; gap: 12px; font-size: 10px; }
+  .service-review-list time { color: #8d8081; }
+  .service-review-list p { margin: 7px 0 0; color: #75676e; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+  .service-review-empty { margin: 12px 0 0; }
   .service-detail-actions { display: flex; align-items: center; gap: 18px; margin-top: 28px; }
   @media (max-width: 700px) {
     .service-detail-page { margin: 20px 12px 40px; }

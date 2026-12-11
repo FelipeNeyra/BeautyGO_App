@@ -30,6 +30,35 @@
               <button class="booking-prev" type="submit" data-confirm-title="¿Confirmas que deseas cancelar esta reserva?" data-confirm-message="El horario quedará disponible nuevamente y se procesará la devolución simulada de tu abono." data-confirm-label="Sí, cancelar reserva">Cancelar reserva</button>
             </form>
           {% endif %}
+          {% if item.reservation.estado == 'Completada' %}
+            <form class="service-rating-form" method="post" action="{% url 'calificar_servicio' item.reservation.pk %}" data-service-rating-form>
+              {% csrf_token %}
+              <input type="hidden" name="servicio_id" value="{{ item.service.pk }}">
+              {{ item.rating_form.puntuacion }}
+              <div class="service-rating-form-heading">
+                <span>Tu calificación</span>
+                <output class="service-rating-value" data-rating-output aria-live="polite"></output>
+              </div>
+              <div class="service-rating-options" role="radiogroup" aria-label="Calificación de 0,5 a 5 estrellas">
+                {% for rating_value in rating_options %}
+                  <button
+                    class="service-rating-option{% if forloop.counter|divisibleby:2 %} is-right-half{% endif %}"
+                    type="button"
+                    role="radio"
+                    aria-checked="false"
+                    aria-label="{{ rating_value }} de 5 estrellas"
+                    data-rating-option
+                    data-rating-value="{{ rating_value }}"
+                    tabindex="{% if forloop.first %}0{% else %}-1{% endif %}"
+                  ><span aria-hidden="true">★</span></button>
+                {% endfor %}
+              </div>
+              <label for="{{ item.rating_form.comentario.id_for_label }}">Comentario público (opcional)</label>
+              {{ item.rating_form.comentario }}
+              <small class="service-rating-note">Se mostrará en la ficha del servicio sin publicar tu nombre.</small>
+              <button class="service-rating-submit" type="submit">{% if item.rating %}Actualizar valoración{% else %}Enviar valoración{% endif %}</button>
+            </form>
+          {% endif %}
         </div>
       </article>
     {% empty %}
@@ -37,4 +66,56 @@
     {% endfor %}
   </div>
 </section>
+<script>
+  (() => {
+    document.querySelectorAll('[data-service-rating-form]').forEach((form) => {
+      const input = form.querySelector('input[name="puntuacion"]');
+      const choices = Array.from(form.querySelectorAll('[data-rating-option]'));
+      const output = form.querySelector('[data-rating-output]');
+      if (!input || !output || !choices.length) return;
+
+      const setRating = (value) => {
+        input.value = value.toFixed(1);
+        choices.forEach((choice) => {
+          const optionValue = Number(choice.dataset.ratingValue);
+          const selected = Math.abs(optionValue - value) < 0.001;
+          choice.classList.toggle('is-selected', optionValue <= value);
+          choice.setAttribute('aria-checked', String(selected));
+          choice.tabIndex = selected ? 0 : -1;
+        });
+        output.textContent = `${value.toLocaleString('es-CL', {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        })} de 5 estrellas`;
+      };
+
+      choices.forEach((choice, index) => {
+        choice.addEventListener('click', () => {
+          setRating(Number(choice.dataset.ratingValue));
+        });
+        choice.addEventListener('keydown', (event) => {
+          let nextIndex = index;
+          if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+            nextIndex = Math.min(index + 1, choices.length - 1);
+          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+            nextIndex = Math.max(index - 1, 0);
+          } else if (event.key === 'Home') {
+            nextIndex = 0;
+          } else if (event.key === 'End') {
+            nextIndex = choices.length - 1;
+          } else {
+            return;
+          }
+          event.preventDefault();
+          choices[nextIndex].focus();
+          setRating(Number(choices[nextIndex].dataset.ratingValue));
+        });
+      });
+
+      const currentRating = Number(input.value);
+      if (currentRating) setRating(currentRating);
+      else output.textContent = 'Selecciona de media en media estrella';
+    });
+  })();
+</script>
 {% endblock %}

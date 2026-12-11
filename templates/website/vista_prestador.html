@@ -185,7 +185,7 @@
     </div>
   {% elif section == 'reservas' %}
     <section class="provider-content-section">
-      <header class="provider-content-heading"><div><span class="provider-eyebrow">Tu agenda</span><h2>Reservas recibidas</h2><p>Revisa las próximas atenciones y actualiza su estado.</p></div><b>{{ reservation_count }}</b></header>
+      <header class="provider-content-heading"><div><span class="provider-eyebrow">Tu agenda</span><h2>Reservas recibidas</h2><p>Revisa las próximas atenciones y el historial de reservas completadas.</p></div><b>{{ reservation_count }}</b></header>
       <div class="provider-reservation-list">
         {% for reservation in reservations %}
           <article class="provider-reservation-card">

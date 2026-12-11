@@ -13,6 +13,7 @@ from unittest.mock import patch
 from .forms import RegistroClienteForm
 from .models import (
     Administrador,
+    CalificacionServicio,
     Cliente,
     DocumentoCertificacionSanitaria,
     Liquidacion,
@@ -1127,6 +1128,21 @@ class ProviderDashboardTests(TestCase):
         )
 
     def test_home_catalog_price_and_rating_ranges_filter_services(self):
+        completed_reservation = Reserva.objects.create(
+            idreserva=1001,
+            fecha='2026-01-10',
+            hora_bloque='2026-01-10T10:00:00Z',
+            direccion_visita='Copiapó',
+            estado='Completada',
+            cliente_idcliente=self.client_profile,
+        )
+        completed_reservation.servicios.add(self.service)
+        CalificacionServicio.objects.create(
+            reserva=completed_reservation,
+            servicio=self.service,
+            puntuacion='5.0',
+        )
+
         response = self.client.get(
             reverse('home'),
             {
@@ -1579,6 +1595,16 @@ class ProviderDashboardTests(TestCase):
         self.assertEqual(liquidation.administrador_idadministrador, administrator)
         self.assertTrue(liquidation.servicios.filter(pk=self.service.pk).exists())
 
+        panel_response = self.client.get(
+            reverse('vista_prestador') + '?section=reservas',
+        )
+        self.assertContains(panel_response, 'Completada')
+        self.assertContains(
+            panel_response,
+            'el historial de reservas completadas',
+        )
+        self.assertNotContains(panel_response, 'Marcar completada')
+
     def test_unapproved_provider_cannot_publish_services(self):
         self.provider.estado_aprobacion = None
         self.provider.save(update_fields=['estado_aprobacion'])
@@ -1793,6 +1819,162 @@ class ProviderDashboardTests(TestCase):
             response,
             'pattern="[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+"',
         )
+
+
+class ServiceRatingTests(TestCase):
+    def setUp(self):
+        self.client_user = User.objects.create_user(
+            username='rating-client',
+            email='rating-client@example.com',
+            password='secure-test-password',
+        )
+        self.client_profile = Cliente.objects.create(
+            nombre='Cliente de prueba',
+            correo=self.client_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=self.client_user,
+        )
+        provider_user = User.objects.create_user(
+            username='rating-provider',
+            email='rating-provider@example.com',
+        )
+        self.provider = Prestador.objects.create(
+            especialidad='Peluquería',
+            radio_cobertura='Copiapó',
+            estado_aprobacion=True,
+            usuario=provider_user,
+        )
+        self.service = Servicio.objects.create(
+            idservicio=98765,
+            nombre='Servicio para calificar',
+            duracion=60,
+            precio_base=20000,
+            prestador_idprestador=self.provider,
+        )
+        self.reservation = Reserva.objects.create(
+            idreserva=98765,
+            fecha='2026-01-10',
+            hora_bloque='2026-01-10T10:00:00Z',
+            direccion_visita='Copiapó',
+            estado='Completada',
+            cliente_idcliente=self.client_profile,
+        )
+        self.reservation.servicios.add(self.service)
+        self.client.force_login(self.client_user)
+
+    def test_completed_service_can_be_rated_and_average_is_displayed(self):
+        reservations_page = self.client.get(reverse('reservas'))
+        self.assertEqual(reservations_page.status_code, 200)
+        self.assertContains(reservations_page, 'data-rating-value="0.5"')
+        self.assertContains(reservations_page, 'Comentario público (opcional)')
+
+        home_page = self.client.get(reverse('home'))
+        unrated_service = next(
+            item for item in home_page.context['services']
+            if item['id'] == self.service.pk
+        )
+        self.assertIsNone(unrated_service['rating_value'])
+
+        response = self.client.post(
+            reverse('calificar_servicio', args=[self.reservation.pk]),
+            {
+                'servicio_id': str(self.service.pk),
+                'puntuacion': '4.5',
+                'comentario': 'Muy buen servicio.',
+            },
+        )
+
+        self.assertRedirects(response, reverse('reservas'))
+        rating = CalificacionServicio.objects.get(
+            reserva=self.reservation,
+            servicio=self.service,
+        )
+        self.assertEqual(str(rating.puntuacion), '4.5')
+        self.assertEqual(rating.comentario, 'Muy buen servicio.')
+
+        home_page = self.client.get(reverse('home'))
+        service_card = next(
+            item for item in home_page.context['services']
+            if item['id'] == self.service.pk
+        )
+        self.assertEqual(service_card['rating_value'], 4.5)
+        self.assertEqual(service_card['rating_count'], 1)
+        detail_page = self.client.get(
+            reverse('detalle_servicio', args=[self.service.pk]),
+        )
+        self.assertContains(detail_page, '4,5')
+        self.assertContains(detail_page, 'Muy buen servicio.')
+
+        update_response = self.client.post(
+            reverse('calificar_servicio', args=[self.reservation.pk]),
+            {
+                'servicio_id': str(self.service.pk),
+                'puntuacion': '5.0',
+                'comentario': '',
+            },
+        )
+
+        self.assertRedirects(update_response, reverse('reservas'))
+        self.assertEqual(
+            CalificacionServicio.objects.filter(
+                reserva=self.reservation,
+                servicio=self.service,
+            ).count(),
+            1,
+        )
+        rating.refresh_from_db()
+        self.assertEqual(str(rating.puntuacion), '5.0')
+        self.assertEqual(rating.comentario, '')
+
+    def test_rating_requires_completed_reservation_and_owning_client(self):
+        self.reservation.estado = 'Confirmada'
+        self.reservation.save(update_fields=['estado'])
+        incomplete_response = self.client.post(
+            reverse('calificar_servicio', args=[self.reservation.pk]),
+            {'servicio_id': str(self.service.pk), 'puntuacion': '4.5'},
+        )
+        self.assertRedirects(incomplete_response, reverse('reservas'))
+        self.assertFalse(CalificacionServicio.objects.exists())
+
+        other_user = User.objects.create_user(
+            username='other-rating-client',
+            email='other-rating-client@example.com',
+            password='secure-test-password',
+        )
+        Cliente.objects.create(
+            nombre='Otro cliente',
+            correo=other_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=other_user,
+        )
+        self.reservation.estado = 'Completada'
+        self.reservation.save(update_fields=['estado'])
+        self.client.force_login(other_user)
+
+        unauthorized_response = self.client.post(
+            reverse('calificar_servicio', args=[self.reservation.pk]),
+            {'servicio_id': str(self.service.pk), 'puntuacion': '4.5'},
+        )
+
+        self.assertEqual(unauthorized_response.status_code, 404)
+        self.assertFalse(CalificacionServicio.objects.exists())
+
+    def test_rating_rejects_values_between_half_star_steps(self):
+        for value in ('4.7', '5.5', '0'):
+            with self.subTest(puntuacion=value):
+                response = self.client.post(
+                    reverse('calificar_servicio', args=[self.reservation.pk]),
+                    {
+                        'servicio_id': str(self.service.pk),
+                        'puntuacion': value,
+                        'comentario': '',
+                    },
+                )
+                self.assertRedirects(response, reverse('reservas'))
+
+        self.assertFalse(CalificacionServicio.objects.exists())
 
 
 class ReservationCancellationTests(TestCase):

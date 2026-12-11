@@ -10,8 +10,9 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Prefetch, Q, Sum
+from django.db.models import Avg, Count, Prefetch, Q, Sum
 from .forms import (
+    CalificacionServicioForm,
     EditarUsuarioForm,
     RegistroForm,
     RegistroClienteForm,
@@ -20,6 +21,7 @@ from .forms import (
 )
 from .models import (
     Administrador,
+    CalificacionServicio,
     Cliente,
     DocumentoCertificacionSanitaria,
     Liquidacion,
@@ -219,7 +221,7 @@ def _filtered_services(
     provider_id = request.GET.get('prestador', '').strip()
     price_min = _query_range_value(request.GET.get('precio_min'), 1000, 1000, 100000)
     price_max = _query_range_value(request.GET.get('precio_max'), 100000, 1000, 100000)
-    rating_min = _query_range_value(request.GET.get('calificacion_min'), 1, 1, 5)
+    rating_min = _query_range_value(request.GET.get('calificacion_min'), 0, 0, 5)
     rating_max = _query_range_value(request.GET.get('calificacion_max'), 5, 1, 5)
     if price_min > price_max:
         price_min, price_max = price_max, price_min
@@ -235,6 +237,9 @@ def _filtered_services(
     ).filter(
         prestador_idprestador__estado_aprobacion=True,
         prestador_idprestador__usuario__isnull=False,
+    ).annotate(
+        rating_average=Avg('calificaciones__puntuacion'),
+        rating_count=Count('calificaciones'),
     )
     if not include_inactive:
         database_services = database_services.filter(
@@ -270,8 +275,19 @@ def _filtered_services(
             'price_value': service.precio_base,
             'time': 'Disponible hoy',
             'distance': service.prestador_idprestador.radio_cobertura,
-            'rating': '5.0',
-            'rating_value': 5.0,
+            'rating': (
+                f'{service.rating_average:.1f}'.replace('.', ',')
+                if service.rating_average is not None else None
+            ),
+            'rating_value': (
+                float(service.rating_average)
+                if service.rating_average is not None else None
+            ),
+            'rating_percent': (
+                float(service.rating_average) * 20
+                if service.rating_average is not None else 0
+            ),
+            'rating_count': service.rating_count,
             'badge': 'Disponible ahora',
             'image': _service_display_image(
                 service,
@@ -298,7 +314,17 @@ def _filtered_services(
     services = [
         item for item in services
         if price_min <= item['price_value'] <= price_max
-        and rating_min <= item['rating_value'] <= rating_max
+        and (
+            (
+                item['rating_value'] is None
+                and rating_min == 0
+                and rating_max == 5
+            )
+            or (
+                item['rating_value'] is not None
+                and rating_min <= item['rating_value'] <= rating_max
+            )
+        )
     ]
     ordering_key = {
         'precio': lambda item: int(
@@ -404,7 +430,7 @@ def home(request):
         request.GET.get('precio_max'), 100000, 1000, 100000,
     )
     service_rating_min = _query_range_value(
-        request.GET.get('calificacion_min'), 1, 1, 5,
+        request.GET.get('calificacion_min'), 0, 0, 5,
     )
     service_rating_max = _query_range_value(
         request.GET.get('calificacion_max'), 5, 1, 5,
@@ -482,9 +508,29 @@ def detalle_servicio(request, pk):
         prestador_idprestador__activo=True,
     )
     provider = service.prestador_idprestador
+    ratings = service.calificaciones.filter(reserva__estado='Completada')
+    rating_summary = ratings.aggregate(
+        average=Avg('puntuacion'),
+        count=Count('pk'),
+    )
+    rating_average = rating_summary['average']
     return render(request, 'website/detalle_servicio.html', {
         'service': service,
         'provider': provider,
+        'rating_summary': {
+            'average': rating_average,
+            'average_display': (
+                f'{rating_average:.1f}'.replace('.', ',')
+                if rating_average is not None else None
+            ),
+            'percent': (
+                float(rating_average) * 20 if rating_average is not None else 0
+            ),
+            'count': rating_summary['count'],
+        },
+        'rating_reviews': ratings.exclude(
+            comentario='',
+        ).order_by('-created_at')[:5],
         'service_image': _service_display_image(
             service,
             service.categoria_personalizada or service.categoria,
@@ -707,6 +753,11 @@ def reservas(request):
             queryset=Pago.objects.order_by('idpago'),
             to_attr='pagos_cargados',
         ),
+        Prefetch(
+            'calificaciones',
+            queryset=CalificacionServicio.objects.select_related('servicio'),
+            to_attr='calificaciones_cargadas',
+        ),
     ).order_by('-fecha', '-hora_bloque') if cliente else Reserva.objects.none()
     reservation_cards = []
     for index, reserva in enumerate(user_reservas):
@@ -716,6 +767,21 @@ def reservas(request):
         payment = payments[0] if payments else None
         if service:
             provider = service.prestador_idprestador
+            rating = next(
+                (
+                    item for item in reserva.calificaciones_cargadas
+                    if item.servicio_id == service.pk
+                ),
+                None,
+            )
+            rating_form = CalificacionServicioForm(instance=rating)
+            rating_form.fields['puntuacion'].widget.attrs['id'] = (
+                f'rating-{reserva.pk}-{service.pk}'
+            )
+            rating_form.fields['comentario'].widget.attrs.update({
+                'id': f'comentario-{reserva.pk}-{service.pk}',
+                'class': 'service-rating-comment',
+            })
             reservation_cards.append({
                 'reservation': reserva,
                 'service': service,
@@ -723,11 +789,74 @@ def reservas(request):
                 'specialty': provider.especialidad,
                 'payment': payment,
                 'image': SERVICE_CATALOG[index % len(SERVICE_CATALOG)]['image'],
+                'rating': rating,
+                'rating_form': rating_form,
             })
     return render(request, 'website/reservas.html', {
         'reservations': reservation_cards,
         'booking_client': cliente,
+        'rating_options': [
+            f'{value / 2:.1f}' for value in range(1, 11)
+        ],
     })
+
+
+@login_required
+@require_POST
+def calificar_servicio(request, pk):
+    cliente = getattr(request.user, 'perfil_cliente', None)
+    if cliente is None:
+        messages.error(request, 'Necesitas un perfil de cliente para calificar.')
+        return redirect('home')
+
+    with transaction.atomic():
+        reserva = get_object_or_404(
+            Reserva.objects.select_for_update(),
+            pk=pk,
+            cliente_idcliente=cliente,
+        )
+        if reserva.estado != 'Completada':
+            messages.error(
+                request,
+                'Solo puedes calificar un servicio cuando la reserva esté completada.',
+            )
+            return redirect('reservas')
+
+        service_id = request.POST.get('servicio_id', '')
+        if not service_id.isdigit():
+            messages.error(request, 'El servicio que intentas calificar no es válido.')
+            return redirect('reservas')
+        service = get_object_or_404(reserva.servicios, pk=int(service_id))
+        existing_rating = CalificacionServicio.objects.select_for_update().filter(
+            reserva=reserva,
+            servicio=service,
+        ).first()
+        rating_form = CalificacionServicioForm(
+            request.POST,
+            instance=existing_rating,
+        )
+        if not rating_form.is_valid():
+            errors = '; '.join(
+                str(error)
+                for field_errors in rating_form.errors.values()
+                for error in field_errors
+            )
+            messages.error(
+                request,
+                f'No se pudo guardar la valoración: {errors}',
+            )
+            return redirect('reservas')
+
+        rating = rating_form.save(commit=False)
+        rating.reserva = reserva
+        rating.servicio = service
+        rating.save()
+        if existing_rating:
+            messages.success(request, 'Tu valoración fue actualizada.')
+        else:
+            messages.success(request, 'Gracias por calificar este servicio.')
+
+    return redirect('reservas')
 
 
 @login_required
