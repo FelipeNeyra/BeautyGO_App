@@ -6,10 +6,11 @@ import base64
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from django.core.management import call_command
 from .forms import RegistroClienteForm
 from .models import (
     Administrador,
@@ -25,17 +26,49 @@ from .models import (
     ServicioHasLiquidacion,
     SuscripcionPrestador,
 )
-from .notificaciones import enviar_correo_seguro
+from .notificaciones import (
+    enviar_correo_seguro,
+    notificar_cambio_estado_reserva,
+    notificar_estado_perfil_prestador,
+    notificar_nueva_calificacion,
+    notificar_nueva_postulacion_administradores,
+    notificar_postulacion_recibida,
+    notificar_recordatorio_reserva,
+    notificar_recordatorio_suscripcion,
+)
 
 
 User = get_user_model()
 
 
 class EnviarCorreoSeguroTests(SimpleTestCase):
+    @patch('website.notificaciones.send_mail', return_value=1)
+    def test_successful_delivery_is_reported(self, send_mail_mock):
+        enviado = enviar_correo_seguro(
+            'cliente@example.com',
+            'Asunto',
+            'Mensaje',
+        )
+
+        self.assertTrue(enviado)
+        send_mail_mock.assert_called_once()
+
+    @patch('website.notificaciones.send_mail', return_value=0)
+    def test_empty_backend_result_is_reported_as_failure(self, send_mail_mock):
+        enviado = enviar_correo_seguro(
+            'cliente@example.com',
+            'Asunto',
+            'Mensaje',
+        )
+
+        self.assertFalse(enviado)
+        send_mail_mock.assert_called_once()
+
     @patch('website.notificaciones.send_mail')
     def test_missing_recipient_does_not_send_email(self, send_mail_mock):
-        enviar_correo_seguro('', 'Asunto', 'Mensaje')
+        enviado = enviar_correo_seguro('', 'Asunto', 'Mensaje')
 
+        self.assertFalse(enviado)
         send_mail_mock.assert_not_called()
 
     @patch('builtins.print')
@@ -45,16 +78,285 @@ class EnviarCorreoSeguroTests(SimpleTestCase):
         send_mail_mock,
         print_mock,
     ):
-        enviar_correo_seguro(
+        enviado = enviar_correo_seguro(
             'cliente@example.com',
             'Asunto',
             'Mensaje',
         )
 
+        self.assertFalse(enviado)
         send_mail_mock.assert_called_once()
         print_mock.assert_called_once_with(
             'Error enviando correo: SMTP caído',
         )
+
+
+class CorreoNotificacionesTests(TestCase):
+    def setUp(self):
+        admin_user = User.objects.create_user(
+            username='notifications-admin',
+            email='notifications-admin@example.com',
+        )
+        Administrador.objects.create(
+            idadministrador=1,
+            usuario=admin_user,
+        )
+        self.provider_user = User.objects.create_user(
+            username='notifications-provider',
+            first_name='Ana',
+            last_name='Pérez',
+            email='notifications-provider@example.com',
+        )
+        self.provider = Prestador.objects.create(
+            especialidad='Faciales',
+            radio_cobertura='Copiapó',
+            estado_aprobacion=True,
+            usuario=self.provider_user,
+        )
+        self.service = Servicio.objects.create(
+            idservicio=987610,
+            nombre='Limpieza facial',
+            duracion=60,
+            precio_base=25000,
+            prestador_idprestador=self.provider,
+        )
+        client_user = User.objects.create_user(
+            username='notifications-client',
+            email='notifications-client@example.com',
+        )
+        self.client_profile = Cliente.objects.create(
+            nombre='Cliente de prueba',
+            correo=client_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=client_user,
+        )
+        self.reservation = Reserva.objects.create(
+            idreserva=987610,
+            fecha=timezone.localdate() + timedelta(days=2),
+            hora_bloque=timezone.now() + timedelta(days=2),
+            direccion_visita='Copiapó',
+            estado='Pendiente',
+            cliente_idcliente=self.client_profile,
+        )
+        self.reservation.servicios.add(self.service)
+        self.payment = Pago.objects.create(
+            idpago=987610,
+            monto_total=7500,
+            metodo_pago='Simulación Webpay aprobada (devolución sim.)',
+            reserva_idreserva=self.reservation,
+        )
+
+    @patch('website.notificaciones.send_mail', return_value=1)
+    def test_application_receipt_and_admin_alert_are_sent(self, send_mail_mock):
+        notificar_postulacion_recibida(self.provider)
+        notificar_nueva_postulacion_administradores(self.provider)
+
+        self.assertEqual(send_mail_mock.call_count, 2)
+        self.assertEqual(
+            send_mail_mock.call_args_list[0].args[3],
+            ['notifications-provider@example.com'],
+        )
+        self.assertEqual(
+            send_mail_mock.call_args_list[1].args[3],
+            ['notifications-admin@example.com'],
+        )
+        self.assertIn('pendiente de revisión', send_mail_mock.call_args_list[0].args[1])
+
+    @patch('website.notificaciones.send_mail', return_value=1)
+    def test_reservation_reminder_reaches_client_and_provider(
+        self,
+        send_mail_mock,
+    ):
+        delivered = notificar_recordatorio_reserva(self.reservation)
+
+        self.assertTrue(delivered)
+        self.assertEqual(send_mail_mock.call_count, 2)
+        self.assertEqual(
+            {
+                call.args[3][0]
+                for call in send_mail_mock.call_args_list
+            },
+            {
+                'notifications-client@example.com',
+                'notifications-provider@example.com',
+            },
+        )
+
+    @patch('website.notificaciones.send_mail', return_value=1)
+    def test_cancel_email_clarifies_refund_is_simulated(self, send_mail_mock):
+        self.reservation.estado = 'Cancelada'
+
+        notificar_cambio_estado_reserva(self.reservation)
+
+        client_email = next(
+            call for call in send_mail_mock.call_args_list
+            if call.args[3] == ['notifications-client@example.com']
+        )
+        self.assertIn('devolución', client_email.args[1])
+        self.assertIn('solo como simulación', client_email.args[1])
+        self.assertIn(
+            'no se realizó una transacción de reembolso real',
+            client_email.args[1],
+        )
+        self.assertIn('$7500', client_email.args[1])
+
+    @patch('website.notificaciones.send_mail', return_value=1)
+    def test_new_rating_is_sent_to_the_provider(self, send_mail_mock):
+        rating = CalificacionServicio.objects.create(
+            reserva=self.reservation,
+            servicio=self.service,
+            puntuacion='4.5',
+            comentario='Excelente atención.',
+        )
+
+        notificar_nueva_calificacion(rating)
+
+        send_mail_mock.assert_called_once()
+        self.assertEqual(
+            send_mail_mock.call_args.args[3],
+            ['notifications-provider@example.com'],
+        )
+        self.assertIn('Excelente atención.', send_mail_mock.call_args.args[1])
+
+    @patch('website.notificaciones.send_mail', return_value=1)
+    def test_provider_status_and_subscription_reminders_are_sent(
+        self,
+        send_mail_mock,
+    ):
+        suscripcion = SuscripcionPrestador.objects.create(
+            prestador=self.provider,
+            periodo=timezone.localdate().replace(day=1),
+            monto=5000,
+        )
+
+        notificar_estado_perfil_prestador(self.provider, False)
+        self.assertTrue(notificar_recordatorio_suscripcion(suscripcion))
+
+        self.assertEqual(send_mail_mock.call_count, 2)
+        self.assertIn(
+            'desactivado',
+            send_mail_mock.call_args_list[0].args[1],
+        )
+        self.assertIn(
+            'suscripción',
+            send_mail_mock.call_args_list[1].args[1],
+        )
+
+
+class RecordatoriosProgramadosTests(TestCase):
+    def setUp(self):
+        provider_user = User.objects.create_user(
+            username='scheduled-provider',
+            email='scheduled-provider@example.com',
+        )
+        self.provider = Prestador.objects.create(
+            especialidad='Uñas',
+            radio_cobertura='Copiapó',
+            estado_aprobacion=True,
+            usuario=provider_user,
+        )
+        service = Servicio.objects.create(
+            idservicio=987620,
+            nombre='Manicure',
+            duracion=60,
+            precio_base=18000,
+            prestador_idprestador=self.provider,
+        )
+        client_user = User.objects.create_user(
+            username='scheduled-client',
+            email='scheduled-client@example.com',
+        )
+        client_profile = Cliente.objects.create(
+            nombre='Cliente recordatorio',
+            correo=client_user.email,
+            direccion_domicilio='Copiapó',
+            telefono='912345678',
+            usuario=client_user,
+        )
+        self.reservation = Reserva.objects.create(
+            idreserva=987620,
+            fecha=timezone.localdate() + timedelta(days=3),
+            hora_bloque=timezone.now() + timedelta(days=3),
+            direccion_visita='Copiapó',
+            estado='Confirmada',
+            cliente_idcliente=client_profile,
+        )
+        self.reservation.servicios.add(service)
+
+    @patch(
+        'website.management.commands.enviar_recordatorios.notificar_recordatorio_reserva',
+        return_value=True,
+    )
+    def test_reservation_reminder_is_sent_only_once(self, reminder_mock):
+        self.reservation.hora_bloque = timezone.now() + timedelta(hours=24)
+        self.reservation.fecha = timezone.localdate() + timedelta(days=1)
+        self.reservation.save(update_fields=['hora_bloque', 'fecha'])
+
+        call_command('enviar_recordatorios')
+        call_command('enviar_recordatorios')
+
+        self.reservation.refresh_from_db()
+        self.assertTrue(self.reservation.recordatorio_24h_enviado)
+        reminder_mock.assert_called_once_with(self.reservation)
+
+    @patch(
+        'website.management.commands.enviar_recordatorios.notificar_recordatorio_reserva',
+    )
+    def test_unconfirmed_reservation_is_not_reminded(self, reminder_mock):
+        self.reservation.estado = 'Pendiente'
+        self.reservation.hora_bloque = timezone.now() + timedelta(hours=24)
+        self.reservation.fecha = timezone.localdate() + timedelta(days=1)
+        self.reservation.save(update_fields=['estado', 'hora_bloque', 'fecha'])
+
+        call_command('enviar_recordatorios')
+
+        self.reservation.refresh_from_db()
+        self.assertFalse(self.reservation.recordatorio_24h_enviado)
+        reminder_mock.assert_not_called()
+
+    @patch(
+        'website.management.commands.enviar_recordatorios.notificar_recordatorio_suscripcion',
+        return_value=True,
+    )
+    @patch(
+        'website.management.commands.enviar_recordatorios.timezone.localdate',
+        return_value=date(2026, 12, 30),
+    )
+    def test_pending_subscription_reminder_is_sent_once_at_month_end(
+        self,
+        _localdate_mock,
+        reminder_mock,
+    ):
+        call_command('enviar_recordatorios')
+        call_command('enviar_recordatorios')
+
+        suscripcion = SuscripcionPrestador.objects.get(
+            prestador=self.provider,
+            periodo=date(2026, 12, 1),
+        )
+        self.assertTrue(suscripcion.recordatorio_fin_periodo_enviado)
+        reminder_mock.assert_called_once_with(suscripcion)
+        _localdate_mock.assert_called()
+
+    @patch(
+        'website.management.commands.enviar_recordatorios.notificar_recordatorio_suscripcion',
+        return_value=True,
+    )
+    @patch(
+        'website.management.commands.enviar_recordatorios.timezone.localdate',
+        return_value=date(2026, 12, 20),
+    )
+    def test_subscription_reminder_is_not_sent_before_the_last_three_days(
+        self,
+        _localdate_mock,
+        reminder_mock,
+    ):
+        call_command('enviar_recordatorios')
+
+        self.assertFalse(SuscripcionPrestador.objects.exists())
+        reminder_mock.assert_not_called()
+        _localdate_mock.assert_called()
 
 
 def provider_application_files():
@@ -569,6 +871,26 @@ class AdminDashboardTests(TestCase):
             ).status_code,
             200,
         )
+
+    @patch('website.views.notificar_estado_perfil_prestador')
+    def test_provider_status_notification_only_sends_on_changes(
+        self,
+        notification_mock,
+    ):
+        self.client.force_login(self.admin_user)
+        endpoint = reverse('estado_activo_prestador', args=[self.provider.pk])
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(endpoint, {'activo': 'False'})
+
+        self.assertEqual(response.status_code, 302)
+        notification_mock.assert_called_once_with(self.provider, False)
+
+        notification_mock.reset_mock()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(endpoint, {'activo': 'False'})
+
+        notification_mock.assert_not_called()
 
     def test_admin_can_preview_provider_identity_and_pdf_certification(self):
         uploaded_files = provider_application_files()
@@ -1634,7 +1956,13 @@ class ProviderDashboardTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response['Location'], reverse('datos_usuario'))
 
-    def test_registered_client_applies_using_the_same_account_and_email(self):
+    @patch('website.views.notificar_postulacion_recibida')
+    @patch('website.views.notificar_nueva_postulacion_administradores')
+    def test_registered_client_applies_using_the_same_account_and_email(
+        self,
+        admin_notification_mock,
+        applicant_notification_mock,
+    ):
         new_user = User.objects.create_user(
             username='new-provider-client',
             email='new-provider@example.com',
@@ -1649,16 +1977,19 @@ class ProviderDashboardTests(TestCase):
         )
         self.client.force_login(new_user)
 
-        response = self.client.post(reverse('solicitud_prestador'), {
-            'especialidad': 'Uñas',
-            'numCertificacion_sanitaria': 'CERT-NEW',
-            'radio_cobertura': 'Copiapó',
-        } | provider_application_files())
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(reverse('solicitud_prestador'), {
+                'especialidad': 'Uñas',
+                'numCertificacion_sanitaria': 'CERT-NEW',
+                'radio_cobertura': 'Copiapó',
+            } | provider_application_files())
 
         self.assertEqual(response.status_code, 302)
         provider = Prestador.objects.get(usuario=new_user)
         self.assertEqual(provider.usuario.email, client_profile.correo)
         self.assertIsNone(provider.estado_aprobacion)
+        applicant_notification_mock.assert_called_once_with(provider)
+        admin_notification_mock.assert_called_once_with(provider)
 
     def test_provider_application_accepts_a_custom_service_category(self):
         new_user = User.objects.create_user(
@@ -1926,6 +2257,38 @@ class ServiceRatingTests(TestCase):
         rating.refresh_from_db()
         self.assertEqual(str(rating.puntuacion), '5.0')
         self.assertEqual(rating.comentario, '')
+
+    @patch('website.views.notificar_nueva_calificacion')
+    def test_rating_notification_is_sent_only_when_created(
+        self,
+        notification_mock,
+    ):
+        rating_data = {
+            'servicio_id': str(self.service.pk),
+            'puntuacion': '4.5',
+            'comentario': 'Muy buen servicio.',
+        }
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(
+                reverse('calificar_servicio', args=[self.reservation.pk]),
+                rating_data,
+            )
+
+        rating = CalificacionServicio.objects.get(
+            reserva=self.reservation,
+            servicio=self.service,
+        )
+        notification_mock.assert_called_once_with(rating)
+
+        notification_mock.reset_mock()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(
+                reverse('calificar_servicio', args=[self.reservation.pk]),
+                rating_data | {'puntuacion': '5.0'},
+            )
+
+        notification_mock.assert_not_called()
 
     def test_rating_requires_completed_reservation_and_owning_client(self):
         self.reservation.estado = 'Confirmada'

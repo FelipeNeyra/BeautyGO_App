@@ -147,3 +147,28 @@ El archivo `configuracion_entorno.py` está excluido de Git. Copias con los valo
   3. Seleccionar la tabla u entidad de nombre `administrador`para insertar nuevos registros.
   4. Ejecutar un query con la siguiente estructura: `INSERT INTO administrador VALUES (1, "administrador", "id de usuario creado");`, para así crear un nuevo administrador asociado con el nuevo usuario creado.
   5. Para acceder como administrador, iniciar sesión de forma normal mediante correo y contraseña.
+
+## Notificaciones por correo
+
+BeautyGO envía correos de bienvenida, reservas, cambios de estado, postulaciones, calificaciones y suscripciones mediante SMTP cuando `EMAIL_HOST_USER` y `EMAIL_HOST_PASSWORD` están configurados. Define ambas variables en el entorno de la cuenta de Windows que ejecutará la aplicación y las tareas programadas.
+
+Los recordatorios automáticos se ejecutan con:
+
+```powershell
+python manage.py enviar_recordatorios
+```
+
+El comando avisa a cliente y prestador de reservas confirmadas que comienzan entre 23,5 y 24,5 horas después de la ejecución. También recuerda suscripciones pendientes durante los últimos tres días del mes. Cada recordatorio se registra para no enviarlo más de una vez.
+
+Para automatizarlo en Windows, ejecuta desde PowerShell en la raíz del proyecto:
+
+```powershell
+.\programar_notificaciones.ps1
+```
+
+Esto registra la tarea `BeautyGO-Notificaciones` para ejecutarse cada hora. Usa `env\Scripts\python.exe` si existe; en caso contrario, utiliza el Python detectado en `PATH`. La tarea usa la cuenta actual y requiere que su sesión permanezca iniciada. Comprueba que las credenciales SMTP estén disponibles para esa cuenta y revisa su ejecución con:
+
+```powershell
+Get-ScheduledTaskInfo -TaskName "BeautyGO-Notificaciones" |
+  Select-Object LastRunTime, NextRunTime, LastTaskResult
+```

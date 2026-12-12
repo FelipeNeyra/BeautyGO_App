@@ -148,6 +148,7 @@ class SuscripcionPrestador(models.Model):
     monto = models.PositiveIntegerField(default=5000)
     estado = models.CharField(max_length=10, choices=ESTADOS, default=PENDIENTE)
     fecha_pago = models.DateTimeField(null=True, blank=True)
+    recordatorio_fin_periodo_enviado = models.BooleanField(default=False)
     registrado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -201,6 +202,7 @@ class Reserva(models.Model):
     hora_bloque = models.DateTimeField()
     direccion_visita = models.CharField(max_length=45)
     estado = models.CharField(max_length=45)
+    recordatorio_24h_enviado = models.BooleanField(default=False)
     cliente_idcliente = models.ForeignKey(
         Cliente,
         on_delete=models.CASCADE,

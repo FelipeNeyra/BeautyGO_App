@@ -19,6 +19,7 @@ from .forms import (
     RegistroPrestadorForm,
     ServicioForm,
 )
+from .constants import MONTHLY_SUBSCRIPTION_PRICE
 from .models import (
     Administrador,
     CalificacionServicio,
@@ -35,7 +36,11 @@ from .models import (
 from .notificaciones import (
     notificar_bienvenida,
     notificar_cambio_estado_reserva,
+    notificar_estado_perfil_prestador,
+    notificar_nueva_calificacion,
+    notificar_nueva_postulacion_administradores,
     notificar_postulacion_kyc,
+    notificar_postulacion_recibida,
     notificar_reserva_creada,
     notificar_suscripcion_pagada,
 )
@@ -133,7 +138,6 @@ CATEGORIES = [
     ('faciales', '◉ Faciales'), ('cejas', '◍ Cejas'), ('pestanas', '◉ Pestañas'),
 ]
 
-MONTHLY_SUBSCRIPTION_PRICE = 5000
 LIQUIDATION_COMMISSION_PERCENTAGE = 15.0
 
 # --- VISTA DE LOGIN ---
@@ -854,6 +858,9 @@ def calificar_servicio(request, pk):
         if existing_rating:
             messages.success(request, 'Tu valoración fue actualizada.')
         else:
+            transaction.on_commit(
+                lambda: notificar_nueva_calificacion(rating),
+            )
             messages.success(request, 'Gracias por calificar este servicio.')
 
     return redirect('reservas')
@@ -1107,6 +1114,14 @@ def vista_solicitud_prestadores(request):
                         prestador=prestador,
                         archivo=document,
                     )
+                transaction.on_commit(
+                    lambda: notificar_postulacion_recibida(prestador),
+                )
+                transaction.on_commit(
+                    lambda: notificar_nueva_postulacion_administradores(
+                        prestador,
+                    ),
+                )
             messages.success(
                 request,
                 'Tu solicitud fue enviada y está pendiente de revisión.',
@@ -1824,6 +1839,9 @@ def vista_actualizar_estado_prestador(request, pk):
         else:
             prestador.activo = activo
             prestador.save(update_fields=['activo'])
+            transaction.on_commit(
+                lambda: notificar_estado_perfil_prestador(prestador, activo),
+            )
             if activo:
                 messages.success(request, 'El perfil del prestador fue reactivado.')
             else:
