@@ -43,6 +43,7 @@
       {% endfor %}
       <button class="login-submit" type="submit">Iniciar sesión</button>
     </form>
+    <p class="login-links"><a href="{% url 'password_reset' %}">¿Olvidaste tu contraseña?</a></p>
     <p class="login-links">¿Aún no tienes cuenta? <a href="{% url 'registro' %}">Crear una cuenta</a></p>
   </section>
 </main>

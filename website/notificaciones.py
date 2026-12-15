@@ -1,4 +1,5 @@
 from django.core.mail import send_mail
+from django.template.loader import render_to_string
 
 from .models import Administrador
 
@@ -8,12 +9,17 @@ def enviar_correo_seguro(destinatario, asunto, mensaje):
         return False
 
     try:
+        html_message = render_to_string(
+            'website/cuenta/notificacion_email.html',
+            {'asunto': asunto, 'mensaje': mensaje},
+        )
         return send_mail(
             asunto,
             mensaje,
             None,
             [destinatario.strip()],
             fail_silently=False,
+            html_message=html_message,
         ) > 0
     except Exception as e:
         print(f"Error enviando correo: {e}")
@@ -30,6 +36,21 @@ def notificar_bienvenida(usuario):
 
 Tu cuenta de BeautyGO fue creada correctamente.
 Ya puedes iniciar sesión y explorar los servicios disponibles.
+
+Saludos,
+Equipo BeautyGO""",
+    )
+
+
+def notificar_contrasena_actualizada(usuario):
+    nombre = usuario.get_full_name() or usuario.get_username()
+    enviar_correo_seguro(
+        getattr(usuario, 'email', ''),
+        'Tu contraseña de BeautyGO fue actualizada',
+        f"""Hola {nombre},
+
+Te confirmamos que la contraseña de tu cuenta de BeautyGO fue actualizada.
+Si no realizaste este cambio, ponte en contacto con el equipo de BeautyGO.
 
 Saludos,
 Equipo BeautyGO""",

@@ -1,14 +1,16 @@
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
 import base64
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from datetime import date, datetime, timedelta
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from django.core.management import call_command
 from .forms import RegistroClienteForm
@@ -52,6 +54,10 @@ class EnviarCorreoSeguroTests(SimpleTestCase):
 
         self.assertTrue(enviado)
         send_mail_mock.assert_called_once()
+        html_message = send_mail_mock.call_args.kwargs['html_message']
+        self.assertIn('BEAUTY GO', html_message)
+        self.assertIn('#d60768', html_message)
+        self.assertIn('Mensaje', html_message)
 
     @patch('website.notificaciones.send_mail', return_value=0)
     def test_empty_backend_result_is_reported_as_failure(self, send_mail_mock):
@@ -89,6 +95,119 @@ class EnviarCorreoSeguroTests(SimpleTestCase):
         print_mock.assert_called_once_with(
             'Error enviando correo: SMTP caído',
         )
+
+
+class RecuperacionContrasenaTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='recovery-user',
+            email='recovery@example.com',
+            password='Original-Strong-Password-48!',
+        )
+
+    def _request_reset_url(self):
+        response = self.client.post(reverse('password_reset'), {
+            'email': self.user.email,
+        })
+        self.assertRedirects(response, reverse('password_reset_done'))
+        reset_link = next(
+            line for line in mail.outbox[-1].body.splitlines()
+            if line.startswith('http')
+        )
+        return urlsplit(reset_link).path
+
+    def _open_confirm_form(self, reset_url=None):
+        reset_url = reset_url or self._request_reset_url()
+        response = self.client.get(reset_url, follow=True)
+        self.assertTrue(response.context['validlink'])
+        return response.request['PATH_INFO']
+
+    def test_login_links_to_password_recovery(self):
+        response = self.client.get(reverse('login'))
+
+        self.assertContains(
+            response,
+            f'href="{reverse("password_reset")}"',
+        )
+
+    def test_reset_request_sends_button_email_without_exposing_account_status(self):
+        response = self.client.post(reverse('password_reset'), {
+            'email': self.user.email,
+        })
+
+        self.assertRedirects(response, reverse('password_reset_done'))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Recupera tu contraseña', mail.outbox[0].subject)
+        self.assertIn('recovery-user', mail.outbox[0].body)
+        self.assertIn('BEAUTY GO', mail.outbox[0].alternatives[0][0])
+        self.assertIn('Recuperar contraseña', mail.outbox[0].alternatives[0][0])
+
+        response = self.client.post(reverse('password_reset'), {
+            'email': 'unknown@example.com',
+        })
+        self.assertRedirects(response, reverse('password_reset_done'))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_password_reset_updates_password_and_sends_confirmation(self):
+        reset_url = self._request_reset_url()
+        confirm_path = self._open_confirm_form(reset_url)
+        response = self.client.post(confirm_path, {
+            'new_password1': 'New-Strong-Password-927!',
+            'new_password2': 'New-Strong-Password-927!',
+        })
+
+        self.assertRedirects(response, reverse('login'))
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('New-Strong-Password-927!'))
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertIn('contraseña', mail.outbox[1].subject.lower())
+        response = self.client.get(reset_url, follow=True)
+        self.assertFalse(response.context['validlink'])
+
+    def test_account_password_change_sends_confirmation_email(self):
+        self.client.force_login(self.user)
+        response = self.client.post(reverse('password_change'), {
+            'old_password': 'Original-Strong-Password-48!',
+            'new_password1': 'Account-New-Password-927!',
+            'new_password2': 'Account-New-Password-927!',
+        })
+
+        self.assertRedirects(response, reverse('password_change_done'))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('contraseña', mail.outbox[0].subject.lower())
+        self.assertIn('BEAUTY GO', mail.outbox[0].alternatives[0][0])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('Account-New-Password-927!'))
+
+    def test_reset_rejects_current_and_weak_passwords(self):
+        confirm_path = self._open_confirm_form()
+        response = self.client.post(confirm_path, {
+            'new_password1': 'Original-Strong-Password-48!',
+            'new_password2': 'Original-Strong-Password-48!',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'distinta de la actual')
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('Original-Strong-Password-48!'))
+        self.assertEqual(len(mail.outbox), 1)
+
+        response = self.client.post(confirm_path, {
+            'new_password1': '123',
+            'new_password2': '123',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'contraseña')
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('Original-Strong-Password-48!'))
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=-1)
+    def test_expired_reset_link_is_rejected(self):
+        reset_url = self._request_reset_url()
+
+        response = self.client.get(reset_url, follow=True)
+
+        self.assertFalse(response.context['validlink'])
 
 
 class CorreoNotificacionesTests(TestCase):

@@ -2,8 +2,13 @@ import re
 
 from django import forms
 from .models import CalificacionServicio, Cliente, Prestador, Servicio
-from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
+from django.contrib.auth.forms import (
+    AuthenticationForm,
+    SetPasswordForm,
+    UserCreationForm,
+)
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 import magic
 
 User = get_user_model()
@@ -46,6 +51,21 @@ class CorreoAuthenticationForm(AuthenticationForm):
                 'No es posible iniciar sesión con este correo.'
             )
         return user.get_username()
+
+
+class BeautyGoSetPasswordForm(SetPasswordForm):
+    def clean(self):
+        cleaned_data = super().clean()
+        password = cleaned_data.get('new_password1')
+        if password and self.user.check_password(password):
+            self.add_error(
+                'new_password1',
+                ValidationError(
+                    'La nueva contraseña debe ser distinta de la actual.',
+                    code='password_unchanged',
+                ),
+            )
+        return cleaned_data
 
 
 # Formulario de Registro de Usuario (Base de Cuentas)

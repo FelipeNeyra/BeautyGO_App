@@ -15,7 +15,7 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.urls import path
+from django.urls import path, reverse_lazy
 from website.views import home
 from website import views as vistas
 #Librería de Vistas de Autenticación
@@ -49,11 +49,45 @@ urlpatterns = [
     ),
     path('logout/', auth_views.LogoutView.as_view(next_page='home'), name='logout'),
 
+    #Recuperación de contraseña
+    path(
+        'recuperar-contrasena/',
+        auth_views.PasswordResetView.as_view(
+            template_name='website/cuenta/recuperar_contrasena.html',
+            email_template_name='website/cuenta/recuperar_contrasena_email.txt',
+            html_email_template_name=(
+                'website/cuenta/recuperar_contrasena_email.html'
+            ),
+            subject_template_name=(
+                'website/cuenta/recuperar_contrasena_asunto.txt'
+            ),
+            success_url=reverse_lazy('password_reset_done'),
+        ),
+        name='password_reset',
+    ),
+    path(
+        'recuperar-contrasena/enviado/',
+        auth_views.PasswordResetDoneView.as_view(
+            template_name='website/cuenta/recuperar_contrasena_enviado.html',
+        ),
+        name='password_reset_done',
+    ),
+    path(
+        'recuperar-contrasena/<uidb64>/<token>/',
+        vistas.BeautyGoPasswordResetConfirmView.as_view(
+            template_name='website/cuenta/establecer_contrasena.html',
+            success_url=reverse_lazy('login'),
+        ),
+        name='password_reset_confirm',
+    ),
+
     #Datos de cuenta y cambio de contraseña
     path('home/datos_cuenta', vistas.vista_editar_informacion_usuario, name='datos_usuario'),
-    path('cambiar_contraseña/', auth_views.PasswordChangeView.as_view(
-        template_name='website/cuenta/cambiar_contraseña.html'), 
-        name='password_change'),
+    path(
+        'cambiar_contraseña/',
+        vistas.CambiarPasswordView.as_view(),
+        name='password_change',
+    ),
     path('cambiar_contraseña/hecho', auth_views.PasswordChangeDoneView.as_view(
         template_name='website/cuenta/cambiar_contraseña_hecho.html'), 
         name='password_change_done'),

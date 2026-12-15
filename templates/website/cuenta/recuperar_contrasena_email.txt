@@ -1,0 +1,10 @@
+Hola {{ user.get_full_name|default:user.get_username }},
+
+Recibimos una solicitud para restablecer la contraseña de tu cuenta de BeautyGO.
+Usa este enlace para crear una nueva contraseña (vence en una hora):
+
+{{ protocol }}://{{ domain }}{% url 'password_reset_confirm' uidb64=uid token=token %}
+
+Si no solicitaste este cambio, puedes ignorar este correo.
+
+Equipo BeautyGO

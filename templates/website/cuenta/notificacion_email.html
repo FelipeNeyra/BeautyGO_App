@@ -1,0 +1,5 @@
+{% extends 'website/cuenta/email_base.html' %}
+{% block email_content %}
+  <h1 style="margin:0 0 22px;color:#38232f;font-size:28px;line-height:1.3">{{ asunto }}</h1>
+  <div style="color:#38232f;font-size:15px;line-height:1.7">{{ mensaje|linebreaks }}</div>
+{% endblock %}

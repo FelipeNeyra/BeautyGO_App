@@ -1,0 +1,16 @@
+{% extends 'website/base.html' %}
+{% block title %}Recuperar contraseña · Beauty Go{% endblock %}
+{% block content %}
+<section class="form-page">
+  <div class="form-card">
+    <h1>Recuperar contraseña</h1>
+    <p>Ingresa el correo asociado a tu cuenta. Si existe, te enviaremos un enlace para crear una nueva contraseña.</p>
+    <form class="styled-form" method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button class="cta-button" type="submit">Enviar enlace</button>
+    </form>
+    <p><a href="{% url 'login' %}">Volver a iniciar sesión</a></p>
+  </div>
+</section>
+{% endblock %}

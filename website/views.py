@@ -12,6 +12,7 @@ from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Avg, Count, Prefetch, Q, Sum
 from .forms import (
+    BeautyGoSetPasswordForm,
     CalificacionServicioForm,
     EditarUsuarioForm,
     RegistroForm,
@@ -36,6 +37,7 @@ from .models import (
 from .notificaciones import (
     notificar_bienvenida,
     notificar_cambio_estado_reserva,
+    notificar_contrasena_actualizada,
     notificar_estado_perfil_prestador,
     notificar_nueva_calificacion,
     notificar_nueva_postulacion_administradores,
@@ -47,7 +49,11 @@ from .notificaciones import (
 
 from django.contrib import messages
 
-from django.contrib.auth.views import LoginView, PasswordChangeView
+from django.contrib.auth.views import (
+    LoginView,
+    PasswordChangeView,
+    PasswordResetConfirmView,
+)
 from django.contrib.messages.views import SuccessMessageMixin
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -147,6 +153,20 @@ class BeautyGoLoginView(LoginView):
         if user.is_superuser or Administrador.objects.filter(usuario_id=user.pk).exists():
             return self.get_redirect_url() or reverse_lazy('vista_administrador')
         return super().get_success_url()
+
+
+class BeautyGoPasswordResetConfirmView(PasswordResetConfirmView):
+    form_class = BeautyGoSetPasswordForm
+
+    def form_valid(self, form):
+        usuario = form.save()
+        notificar_contrasena_actualizada(usuario)
+        messages.success(
+            self.request,
+            'Tu contraseña fue actualizada. Ya puedes iniciar sesión.',
+        )
+        return redirect('login')
+
 
 # --- VERIFICACIÓN DE USUARIO ADMIN ---
 def admin_required(view_func):
@@ -1053,9 +1073,14 @@ def vista_editar_informacion_usuario(request):
     )
 
 class CambiarPasswordView(SuccessMessageMixin, PasswordChangeView):
-    template_name = 'cambiar_contraseña.html'
-    success_url = reverse_lazy('cambiar_contraseña/hecho')
+    template_name = 'website/cuenta/cambiar_contraseña.html'
+    success_url = reverse_lazy('password_change_done')
     success_message = 'Tu contraseña fue actualizada.'
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        notificar_contrasena_actualizada(self.request.user)
+        return response
 
 
 # --------- SECCIÓN DE PRESTADORES -------
