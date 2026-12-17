@@ -1334,7 +1334,52 @@ class AdminDashboardTests(TestCase):
         self.assertContains(response, 'Total neto a profesionales')
         self.assertContains(response, 'Comisión plataforma')
         self.assertContains(response, 'admin-liquidation-card')
+        self.assertContains(response, 'Descargar inventario PDF')
         self.assertEqual(response.context['liquidation_total_net'], '$23.800')
+
+        pdf_response = self.client.get(
+            reverse('descargar_inventario_liquidaciones_pdf'),
+            {'q': 'Corte', 'prestador': str(self.provider.pk)},
+        )
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response['Content-Type'], 'application/pdf')
+        self.assertTrue(pdf_response.content.startswith(b'%PDF-'))
+        self.assertIn(
+            'attachment; filename="inventario_liquidaciones_',
+            pdf_response['Content-Disposition'],
+        )
+        from .views import _build_liquidation_inventory
+
+        inventory_rows, totals = _build_liquidation_inventory(
+            list(
+                Liquidacion.objects.filter(pk=liquidation.pk).prefetch_related(
+                    'servicios__prestador_idprestador__usuario',
+                    'servicios__reservas',
+                )
+            )
+        )
+        self.assertEqual(len(inventory_rows), 1)
+        self.assertEqual(inventory_rows[0]['provider_name'], 'Constanza Ramirez')
+        self.assertEqual(inventory_rows[0]['completed_appointments'], 1)
+        self.assertEqual(inventory_rows[0]['gross_amount'], 28000)
+        self.assertEqual(totals['net_amount'], 23800)
+        self.assertEqual(totals['commission_amount'], 4200)
+
+    def test_liquidation_pdf_export_requires_admin(self):
+        response = self.client.get(
+            reverse('descargar_inventario_liquidaciones_pdf')
+        )
+        self.assertEqual(response.status_code, 302)
+
+        regular_user = User.objects.create_user(
+            username='liquidation-pdf-regular-user',
+            password='secure-test-password',
+        )
+        self.client.force_login(regular_user)
+        response = self.client.get(
+            reverse('descargar_inventario_liquidaciones_pdf')
+        )
+        self.assertEqual(response.status_code, 403)
 
     def test_liquidations_can_be_filtered_by_provider_and_service(self):
         self.client.force_login(self.admin_user)

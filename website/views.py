@@ -1,10 +1,13 @@
 from datetime import datetime, timedelta
 from functools import wraps
+from io import BytesIO
 from math import isfinite
 import re
+from uuid import uuid4
+from xml.sax.saxutils import escape
 
 from django.shortcuts import redirect, render, get_object_or_404
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -59,6 +62,17 @@ from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from unicodedata import normalize as unicode_normalize
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 
 def _reservation_datetime(reservation_date, reservation_time):
@@ -216,6 +230,72 @@ def _create_liquidation_for_completed_reservation(reservation, administrator):
             administrador_idadministrador=administrator,
         )
         liquidation.servicios.add(service)
+
+
+def _filtered_liquidation_queryset(request):
+    liquidation_query = request.GET.get('q', '').strip()
+    liquidation_provider = request.GET.get('prestador', '').strip()
+    queryset = Liquidacion.objects.filter(
+        servicios__reservas__estado='Completada',
+    )
+    if liquidation_provider.isdigit():
+        queryset = queryset.filter(
+            servicios__prestador_idprestador_id=int(liquidation_provider),
+        )
+    if liquidation_query:
+        search_filter = (
+            Q(servicios__nombre__icontains=liquidation_query)
+            | Q(servicios__prestador_idprestador__usuario__first_name__icontains=liquidation_query)
+            | Q(servicios__prestador_idprestador__usuario__last_name__icontains=liquidation_query)
+            | Q(servicios__prestador_idprestador__usuario__username__icontains=liquidation_query)
+        )
+        if liquidation_query.isdigit():
+            search_filter |= Q(idliquidacion=int(liquidation_query))
+        queryset = queryset.filter(search_filter)
+    return queryset, liquidation_query, liquidation_provider
+
+
+def _build_liquidation_inventory(liquidations):
+    provider_totals = {}
+    for liquidation in liquidations:
+        service = next(iter(liquidation.servicios.all()), None)
+        if service is None:
+            continue
+        provider = service.prestador_idprestador
+        user = provider.usuario
+        provider_name = user.get_full_name().strip() or user.username
+        provider_row = provider_totals.setdefault(provider.pk, {
+            'provider_name': provider_name,
+            'reservation_ids': set(),
+            'gross_amount': 0,
+        })
+        provider_row['gross_amount'] += liquidation.monto_bruto_total
+        provider_row['reservation_ids'].update(
+            reservation.pk
+            for reservation in service.reservas.all()
+            if reservation.estado == 'Completada'
+        )
+
+    rows = [
+        {
+            'provider_name': provider_row['provider_name'],
+            'completed_appointments': len(provider_row['reservation_ids']),
+            'gross_amount': provider_row['gross_amount'],
+        }
+        for provider_row in provider_totals.values()
+    ]
+    rows.sort(key=lambda row: row['provider_name'].casefold())
+    return rows, {
+        'gross_amount': sum(
+            liquidation.monto_bruto_total for liquidation in liquidations
+        ),
+        'net_amount': sum(
+            liquidation.monto_neto_prestador for liquidation in liquidations
+        ),
+        'commission_amount': sum(
+            liquidation.monto_comision_spa for liquidation in liquidations
+        ),
+    }
 
 
 def _service_image(category, index=0):
@@ -1646,25 +1726,9 @@ def vista_administrador(request):
             if row['subscription']
             and row['subscription'].estado == SuscripcionPrestador.PAGADA
         ]
-    liquidation_query = request.GET.get('q', '').strip()
-    liquidation_provider = request.GET.get('prestador', '').strip()
-    liquidation_queryset = Liquidacion.objects.filter(
-        servicios__reservas__estado='Completada',
+    liquidation_queryset, liquidation_query, liquidation_provider = (
+        _filtered_liquidation_queryset(request)
     )
-    if liquidation_provider.isdigit():
-        liquidation_queryset = liquidation_queryset.filter(
-            servicios__prestador_idprestador_id=int(liquidation_provider),
-        )
-    if liquidation_query:
-        search_filter = (
-            Q(servicios__nombre__icontains=liquidation_query)
-            | Q(servicios__prestador_idprestador__usuario__first_name__icontains=liquidation_query)
-            | Q(servicios__prestador_idprestador__usuario__last_name__icontains=liquidation_query)
-            | Q(servicios__prestador_idprestador__usuario__username__icontains=liquidation_query)
-        )
-        if liquidation_query.isdigit():
-            search_filter |= Q(idliquidacion=int(liquidation_query))
-        liquidation_queryset = liquidation_queryset.filter(search_filter)
     filtered_liquidation_services = (
         _filtered_services(request, include_inactive=True)
         if section == 'liquidaciones' else []
@@ -1756,6 +1820,231 @@ def vista_administrador(request):
         ),
         'liquidation_querystring': liquidation_querystring,
     })
+
+
+@admin_required
+def descargar_inventario_liquidaciones_pdf(request):
+    liquidation_queryset, _, _ = _filtered_liquidation_queryset(request)
+    liquidations = list(
+        liquidation_queryset.select_related(
+            'administrador_idadministrador__usuario',
+        ).prefetch_related(
+            'servicios__prestador_idprestador__usuario',
+            'servicios__reservas',
+        ).order_by('-idliquidacion').distinct()
+    )
+    inventory_rows, totals = _build_liquidation_inventory(liquidations)
+    issued_at = timezone.localtime()
+    document_number = (
+        f'BG-LIQ-{issued_at:%Y%m%d}-{uuid4().hex[:8].upper()}'
+    )
+    administrator_name = (
+        request.user.get_full_name().strip() or request.user.username
+    )
+
+    buffer = BytesIO()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=18 * mm,
+        leftMargin=18 * mm,
+        topMargin=18 * mm,
+        bottomMargin=20 * mm,
+        title='Inventario documental de liquidaciones',
+        author=administrator_name,
+    )
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(
+        name='InventoryTitle',
+        parent=styles['Title'],
+        fontName='Helvetica-Bold',
+        fontSize=16,
+        leading=20,
+        textColor=colors.HexColor('#38232f'),
+        alignment=1,
+        spaceAfter=5,
+    ))
+    styles.add(ParagraphStyle(
+        name='InventorySubtitle',
+        parent=styles['BodyText'],
+        fontSize=9,
+        leading=13,
+        textColor=colors.HexColor('#756970'),
+        alignment=1,
+        spaceAfter=16,
+    ))
+    styles.add(ParagraphStyle(
+        name='InventoryLabel',
+        parent=styles['BodyText'],
+        fontName='Helvetica-Bold',
+        fontSize=8,
+        leading=11,
+        textColor=colors.HexColor('#5d5055'),
+    ))
+    styles.add(ParagraphStyle(
+        name='InventoryBody',
+        parent=styles['BodyText'],
+        fontSize=9,
+        leading=12,
+        textColor=colors.HexColor('#38232f'),
+    ))
+    styles.add(ParagraphStyle(
+        name='InventoryTableHeader',
+        parent=styles['BodyText'],
+        fontName='Helvetica-Bold',
+        fontSize=8,
+        leading=10,
+        textColor=colors.white,
+    ))
+    styles.add(ParagraphStyle(
+        name='InventoryCentered',
+        parent=styles['InventoryBody'],
+        alignment=1,
+    ))
+
+    content = [
+        Paragraph('BEAUTY GO', styles['InventoryLabel']),
+        Spacer(1, 5),
+        Paragraph('INVENTARIO DOCUMENTAL · LIQUIDACIONES', styles['InventoryTitle']),
+        Paragraph(
+            'Resumen de citas completadas y montos por prestador',
+            styles['InventorySubtitle'],
+        ),
+    ]
+    metadata = Table([
+        [
+            Paragraph('Administrador', styles['InventoryLabel']),
+            Paragraph(escape(administrator_name), styles['InventoryBody']),
+        ],
+        [
+            Paragraph('Fecha de emisión', styles['InventoryLabel']),
+            Paragraph(issued_at.strftime('%d/%m/%Y %H:%M'), styles['InventoryBody']),
+        ],
+        [
+            Paragraph('Nº de documento', styles['InventoryLabel']),
+            Paragraph(document_number, styles['InventoryBody']),
+        ],
+    ], colWidths=[38 * mm, document.width - 38 * mm])
+    metadata.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#f4eeee')),
+        ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#ded5d8')),
+        ('INNERGRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#ded5d8')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 9),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 9),
+        ('TOPPADDING', (0, 0), (-1, -1), 7),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 7),
+    ]))
+    content.extend([metadata, Spacer(1, 18)])
+
+    inventory_table_data = [[
+        Paragraph('Prestador', styles['InventoryTableHeader']),
+        Paragraph('Citas completadas', styles['InventoryTableHeader']),
+        Paragraph('Monto total generado', styles['InventoryTableHeader']),
+    ]]
+    for row in inventory_rows:
+        inventory_table_data.append([
+            Paragraph(escape(row['provider_name']), styles['InventoryBody']),
+            Paragraph(
+                str(row['completed_appointments']),
+                styles['InventoryCentered'],
+            ),
+            Paragraph(
+                _format_clp(row['gross_amount']),
+                styles['InventoryCentered'],
+            ),
+        ])
+    if not inventory_rows:
+        inventory_table_data.append([
+            Paragraph(
+                'No hay liquidaciones que coincidan con los filtros seleccionados.',
+                styles['InventoryBody'],
+            ),
+            '',
+            '',
+        ])
+    inventory_table = Table(
+        inventory_table_data,
+        colWidths=[
+            document.width * 0.48,
+            document.width * 0.23,
+            document.width * 0.29,
+        ],
+        repeatRows=1,
+    )
+    inventory_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#38232f')),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [
+            colors.white,
+            colors.HexColor('#faf7f7'),
+        ]),
+        ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#ded5d8')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    content.extend([
+        inventory_table,
+        Spacer(1, 18),
+        Paragraph('Resumen financiero', styles['InventoryLabel']),
+        Spacer(1, 6),
+    ])
+    totals_table = Table([
+        [
+            Paragraph('Total neto a profesionales', styles['InventoryBody']),
+            Paragraph(_format_clp(totals['net_amount']), styles['InventoryCentered']),
+        ],
+        [
+            Paragraph('Total en comisiones', styles['InventoryBody']),
+            Paragraph(
+                _format_clp(totals['commission_amount']),
+                styles['InventoryCentered'],
+            ),
+        ],
+        [
+            Paragraph('Total bruto generado', styles['InventoryBody']),
+            Paragraph(
+                _format_clp(totals['gross_amount']),
+                styles['InventoryCentered'],
+            ),
+        ],
+    ], colWidths=[document.width * 0.68, document.width * 0.32])
+    totals_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f4eeee')),
+        ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#ded5d8')),
+        ('INNERGRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#ded5d8')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 9),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 9),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    content.append(totals_table)
+
+    def draw_page_number(canvas, doc):
+        canvas.saveState()
+        canvas.setFont('Helvetica', 8)
+        canvas.setFillColor(colors.HexColor('#8d8081'))
+        canvas.drawRightString(
+            A4[0] - doc.rightMargin,
+            10 * mm,
+            f'Página {doc.page}',
+        )
+        canvas.restoreState()
+
+    document.build(
+        content,
+        onFirstPage=draw_page_number,
+        onLaterPages=draw_page_number,
+    )
+    response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+    response['Content-Disposition'] = (
+        f'attachment; filename="inventario_liquidaciones_{issued_at:%Y%m%d}.pdf"'
+    )
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 @admin_required

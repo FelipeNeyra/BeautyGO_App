@@ -100,6 +100,11 @@ urlpatterns = [
      #Sección de Administración
     path('administración/', vistas.vista_administrador, name='vista_administrador'),
     path(
+        'administración/liquidaciones/inventario.pdf',
+        vistas.descargar_inventario_liquidaciones_pdf,
+        name='descargar_inventario_liquidaciones_pdf',
+    ),
+    path(
         'administración/<int:pk>/documentos/<str:tipo>/',
         vistas.descargar_documento_prestador,
         name='descargar_documento_prestador',

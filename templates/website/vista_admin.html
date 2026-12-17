@@ -321,6 +321,12 @@
             <button class="service-filter-submit" type="submit">Ver resultados</button>
           </div>
         </details>
+        <button
+          class="admin-liquidation-export"
+          type="submit"
+          formaction="{% url 'descargar_inventario_liquidaciones_pdf' %}"
+          formmethod="get"
+        >Descargar inventario PDF</button>
       </form>
       <div class="admin-liquidation-list">
         {% for row in liquidation_rows %}

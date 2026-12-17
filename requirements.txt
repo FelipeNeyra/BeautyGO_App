@@ -3,6 +3,7 @@ mysqlclient
 django-storages[s3]
 boto3
 django-dbbackup
+reportlab>=4.2,<5
 python-gnupg
 python-magic; platform_system!="Windows"
 python-magic-bin==0.4.14; platform_system=="Windows"
